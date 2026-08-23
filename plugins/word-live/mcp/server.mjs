@@ -492,15 +492,20 @@ const tools = [
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   },
   {
-    name: "word_audit_polish_line_end_orphans",
-    description: "Inspect Word's actual paginated line layout and report only standalone Polish one-letter words (a, i, o, u, w, z) that really end a visual line. This is read-only and does not flag every matching word. Fields, automatic TOCs, links, equations, code-like content and technical strings remain protected.",
+    name: "word_audit_polish_nonbreaking_spaces",
+    description: "Audit an open Polish-language Word document for missing U+00A0 nonbreaking spaces in academic typography without changing it. Checks one-letter words, the configured short conjunctions, titles/references, dates, numbers with units, years, initials and personal ordinals while excluding fields, automatic TOCs, links, equations, code-like paragraphs and technical text.",
     inputSchema: {
       type: "object",
       properties: {
         document: documentSelector,
         scope: { type: "string", enum: ["document", "selection"], default: "document" },
-        includeFootnotesEndnotes: { type: "boolean", default: false },
-        includeHeadersFooters: { type: "boolean", default: false },
+        includeExtendedConjunctions: {
+          type: "boolean",
+          default: true,
+          description: "Also bind ale, albo, ani, bądź, czy, lecz, lub, oraz and więc to the following word.",
+        },
+        includeFootnotesEndnotes: { type: "boolean", default: true },
+        includeHeadersFooters: { type: "boolean", default: true },
         maxExamples: { type: "integer", minimum: 0, maximum: 500, default: 50 },
       },
       additionalProperties: false,
@@ -508,43 +513,20 @@ const tools = [
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
-    name: "word_fix_polish_line_end_orphans",
-    description: "Fix only one-letter Polish words that Word's layout engine currently places at visual line ends. Keeps the ordinary justifiable U+0020 space, adds a zero-width Word-compatible line-break guard, repaginates, and verifies that the actual line break disappeared. The operation is atomic and rolls back if Word does not honor the guard.",
+    name: "word_audit_polish_line_end_orphans",
+    description: "Audit only standalone Polish one-letter words that Word's paginated layout actually places at the end of a visual line. Returns the physical page and Word line number for each example without changing or saving the document.",
     inputSchema: {
       type: "object",
       properties: {
         document: documentSelector,
         scope: { type: "string", enum: ["document", "selection"], default: "document" },
-        includeFootnotesEndnotes: { type: "boolean", default: false },
-        includeHeadersFooters: { type: "boolean", default: false },
-        updateFields: {
-          type: "boolean",
-          default: true,
-          description: "Update Word fields, cross-references and automatic TOCs after changing source text.",
-        },
+        includeFootnotesEndnotes: { type: "boolean", default: true },
+        includeHeadersFooters: { type: "boolean", default: true },
         maxExamples: { type: "integer", minimum: 0, maximum: 500, default: 50 },
-        save: {
-          type: "boolean",
-          description: "Save only after the atomic edit and post-change audit. Defaults to false so the user can visually review and explicitly save afterward.",
-          default: false,
-        },
       },
       additionalProperties: false,
     },
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  },
-  {
-    name: "word_undo",
-    description: "Undo one or more recent actions in a selected open Word document without saving. Use only when the user explicitly asks to undo and keep the step count as small as possible.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        document: documentSelector,
-        steps: { type: "integer", minimum: 1, maximum: 100, default: 1 },
-      },
-      additionalProperties: false,
-    },
-    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
     name: "word_list_tables",
@@ -714,9 +696,8 @@ const toolActions = {
   word_set_page_numbers: "set_page_numbers",
   word_list_footnotes: "list_footnotes",
   word_insert_footnote: "insert_footnote",
-  word_audit_polish_line_end_orphans: "audit_polish_flexible_joins",
-  word_fix_polish_line_end_orphans: "apply_polish_flexible_joins",
-  word_undo: "undo",
+  word_audit_polish_nonbreaking_spaces: "audit_polish_nonbreaking_spaces",
+  word_audit_polish_line_end_orphans: "audit_polish_line_end_orphans",
   word_list_tables: "list_tables",
   word_get_table: "get_table",
   word_insert_table: "insert_table",
@@ -815,7 +796,7 @@ async function handle(message) {
           protocolVersion: supported.has(requested) ? requested : "2025-06-18",
           capabilities: { tools: { listChanged: false } },
           serverInfo: { name: "word-live", version: "0.1.0" },
-          instructions: "Prefer Word Live over mouse automation for open Microsoft Word documents. List open documents and pass the document name when the user names a file or requests edits across multiple files. Use page-aware inspection after layout changes, update native tables of contents after headings or pagination change, and use the dedicated layout-aware audit/fix tools for Polish one-letter line-end orphans instead of raw text replacement. The fix touches only actual visual line ends reported by Word, keeps ordinary U+0020 spaces, excludes notes by default, and never creates U+00A0. Keep the first correction unsaved until visual review; if its post-layout safety check rolls back, report the exact error and stop.",
+          instructions: "Prefer Word Live over mouse automation for open Microsoft Word documents. List open documents and pass the document name when the user names a file or requests edits across multiple files. Use page-aware inspection after layout changes and update native tables of contents after headings or pagination change. Use the general Polish typography audit for all rule candidates, but use the layout-aware line-end audit when the user asks which one-letter orphans actually end visual lines. Both audits are read-only; never attempt automatic correction.",
         };
         break;
       }

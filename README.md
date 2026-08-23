@@ -13,9 +13,10 @@ It uses a small local bridge instead of mouse automation, so edits can target an
 - create and update native tables of contents, page numbers and footnotes;
 - create, edit and format native Word tables;
 - insert syntax-coloured Python code;
-- audit and repair actual Polish one-letter line-end orphans using Word's paginated layout.
+- audit Polish academic nonbreaking-space issues without modifying the document;
+- detect only one-letter words that Word actually places at the ends of visual lines, with physical page and line numbers.
 
-The orphan repair operates only on `a`, `i`, `o`, `u`, `w` and `z` that Word actually places at a visual line end. Footnotes, headers and footers are excluded by default. References such as `dr House` and `s. 33-55` are not part of this operation.
+The general typography audit reports one-letter words, configured conjunctions, titles and references, dates, numbers with units, years, initials and personal ordinals. A separate layout-aware audit repaginates Word and checks which standalone one-letter words really end visual lines. Both can inspect notes, headers and footers while protecting fields, generated tables of contents, links, equations, code-like paragraphs and technical text. Word Live intentionally provides no automatic repair command for these findings.
 
 ## Requirements
 

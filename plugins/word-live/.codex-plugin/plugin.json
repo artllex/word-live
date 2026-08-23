@@ -1,7 +1,7 @@
 {
   "name": "word-live",
-  "version": "0.1.0+codex.20260823022138",
-  "description": "Edit, format and structure text, repair actual Polish one-letter line-end orphans, and manage pages, references and tables in open Microsoft Word documents by filename.",
+  "version": "0.1.0+codex.20260823103258",
+  "description": "Edit, format and structure text, audit Polish academic typography, and manage pages, references and tables in one or more open Microsoft Word documents instantly by filename.",
   "author": {
     "name": "Arkadiusz (local plugin)"
   },
@@ -9,7 +9,7 @@
   "interface": {
     "displayName": "Word Live",
     "shortDescription": "Edit, format and structure open Word documents.",
-    "longDescription": "Word Live connects Codex to open Microsoft Word documents through a private local bridge. It can target multiple documents by filename, inspect physical pages and visual line numbers, edit and format text, safely audit and repair only actual Polish one-letter line-end orphans while retaining ordinary justifiable spaces, apply styles and academic layouts, insert page or section breaks, build and update automatic tables of contents, configure page numbers, add native footnotes, create or modify Word-native tables, and insert syntax-coloured Python code.",
+    "longDescription": "Word Live connects Codex to open Microsoft Word documents through a private local bridge. It can target multiple documents by filename, inspect physical pages and visual line endings, edit and format text, run read-only general and layout-aware audits of Polish academic typography, apply styles and academic layouts, insert page or section breaks, build and update automatic tables of contents, configure page numbers, add native footnotes, create or modify Word-native tables, and insert syntax-coloured Python code.",
     "developerName": "Arkadiusz (local)",
     "category": "Productivity",
     "capabilities": [
@@ -23,7 +23,7 @@
       "References",
       "Tables"
     ],
-    "defaultPrompt": "Use Word Live, not mouse automation, to edit, format and structure my open Microsoft Word documents directly; detect Polish one-letter line-end orphans from Word's actual paginated layout, fix only those places with ordinary U+0020 spaces plus a Word-compatible zero-width line-break guard, exclude notes by default, never create U+00A0, inspect physical pages when layout matters and target each document by filename when needed."
+    "defaultPrompt": "Use Word Live, not mouse automation, to edit, format and structure my open Microsoft Word documents directly; use the general read-only Polish typography audit for all rule candidates and the layout-aware read-only audit for one-letter words that actually end visual lines; inspect physical pages when layout matters and target each document by filename when needed."
   },
   "mcpServers": "./.mcp.json"
 }

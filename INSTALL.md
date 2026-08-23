@@ -26,8 +26,8 @@ Jeżeli Windows wyświetli ostrzeżenie dla lokalnego, niepodpisanego pakietu, s
 - „Pokaż, jaki tekst znajduje się na stronach 2–4 i podaj pozycje znakowe początku każdej strony.”
 - „Po stronie tytułowej wstaw podział sekcji, dodaj automatyczny spis treści i rozpocznij numerowanie od 1 w drugiej sekcji.”
 - „Dodaj automatycznie numerowany przypis po drugim wystąpieniu wskazanego zdania, a następnie zaktualizuj spis treści.”
-- „Sprawdź rzeczywisty układ wierszy i pokaż jednoliterowe sierotki, ale niczego jeszcze nie zmieniaj.”
-- „Napraw jednoliterowe sierotki w tekście głównym, nie zmieniaj przypisów i pozostaw wynik niezapisany do kontroli.”
+- „Sprawdź cały dokument pod kątem brakujących polskich twardych spacji i podaj raport. Niczego nie zmieniaj.”
+- „Wykryj tylko jednoliterowe sierotki, które rzeczywiście stoją na końcach wierszy, i podaj stronę oraz numer wiersza. Niczego nie zmieniaj.”
 - „Dopisz na końcu dwa akapity podsumowania i zapisz.”
 - „W zaznaczonym miejscu wstaw ten kod Pythona z kolorowaniem składni: …”
 - „Wyczyść cały aktywny dokument i wpisz: udało się.”
@@ -45,8 +45,7 @@ Przed pierwszą zmianą Codex sprawdza nazwę aktywnego dokumentu. Pełne zastą
 - Profil akademicki ustawia A4, marginesy, czcionkę tekstu głównego, justowanie, interlinię, wcięcia oraz rozpoznaje nagłówki `Rozdział …`, `1. …`, `1.1. …`. Parametry można dostosować do wytycznych uczelni.
 - Mapa stron wymusza ponowną paginację Worda i zwraca tekst, sekcję oraz pozycje znakowe każdej strony, dzięki czemu Codex może sprawdzić efekt składu po zmianach.
 - Obsługuje natywne podziały stron i sekcji, automatyczne spisy treści oparte na stylach nagłówków, numery stron w nagłówkach lub stopkach oraz automatycznie numerowane przypisy dolne.
-- Wykrywa jednoliterowe sierotki na podstawie faktycznych numerów stron i wierszy podawanych przez silnik układu Worda. Naprawia tylko `a`, `i`, `o`, `u`, `w`, `z`, które naprawdę kończą wiersz; przypisy, nagłówki i stopki są domyślnie wyłączone, a tytuły i odwołania typu `dr House` lub `s. 33-55` nie są częścią tej operacji. Widoczna spacja pozostaje zwykłą U+0020 uczestniczącą w justowaniu, a niewidoczny, zgodny z Wordem strażnik U+FEFF blokuje podział. Po każdej serii zmian Word ponownie przelicza układ i potwierdza, że sierotka zniknęła; w przeciwnym razie całość jest wycofywana. Korekta jest jednym wpisem w historii Cofnij i domyślnie pozostaje niezapisana do kontroli wizualnej.
-- Udostępnia kontrolowane polecenie Cofnij. Należy zaczynać od jednego kroku i zapisywać dopiero po sprawdzeniu rezultatu.
+- Udostępnia dwa wyłącznie odczytowe audyty: ogólny audyt reguł polskiej typografii oraz audyt jednoliterowych sierotek oparty na rzeczywistych stronach i wierszach wyliczonych przez Worda. Audyty chronią pola Worda, automatyczny spis treści, hiperłącza, równania, kod, adresy i ścieżki. Nie wykonują automatycznych poprawek.
 
 ## Ograniczenia i diagnostyka
 

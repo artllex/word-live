@@ -1,6 +1,6 @@
 ---
 name: word-live
-description: Read, edit, format and structure one or more currently open Microsoft Word documents directly through the Word Live bridge, including targeting by filename, page-aware inspection, layout-aware repair of Polish one-letter line-end orphans, breaks and sections, automatic tables of contents, page numbers, footnotes, academic layouts, tables, and syntax-coloured Python. Use when changes should appear in open Word files without closing, reopening, or manually clicking through Word.
+description: Read, edit, format and structure one or more currently open Microsoft Word documents directly through the Word Live bridge, including targeting by filename, page- and visual-line-aware inspection, read-only Polish academic typography audits, breaks and sections, automatic tables of contents, page numbers, footnotes, academic layouts, tables, and syntax-coloured Python. Use when changes should appear in open Word files without closing, reopening, or manually clicking through Word.
 ---
 
 # Word Live
@@ -18,11 +18,11 @@ Use the `word_live` MCP tools for open Microsoft Word documents. The bridge edit
    - `word_replace_text` for exact replacements.
    - `word_insert_python_code` for Python code with Word-native syntax colours in one call.
    - Formatting tools for fonts, paragraphs, styles, page layout and academic document presets.
-   - Dedicated layout-aware audit/fix tools for Polish one-letter line-end orphans.
+   - Read-only Polish typography audits: a general rule audit and a layout-aware audit of actual visual line endings.
    - Page and structure tools for pagination, breaks, sections, tables of contents, page numbers and footnotes.
    - Table tools for Word-native table creation, cell data, structure and formatting.
    - `word_replace_document` only when the user explicitly asks to replace or clear all content.
-4. Leave `save` enabled for ordinary edits unless the user explicitly asks for an unsaved preview. Polish line-end orphan correction is the exception: keep its safer `save: false` default until visual review is complete.
+4. Leave `save` enabled unless the user explicitly asks for an unsaved preview.
 5. Report every document name and what changed in it.
 
 ## Safety
@@ -32,7 +32,6 @@ Use the `word_live` MCP tools for open Microsoft Word documents. The bridge edit
 - Edit only the documents named or otherwise clearly included in the user's request. If a requested short name matches more than one open document, stop and ask which one.
 - Do not simulate macros, arbitrary COM calls, shell commands, or filesystem access. Only use the exposed Word Live operations.
 - Do not use Computer Use merely to switch between Word documents; `word_list_documents` plus the `document` argument handles this directly. If the bridge is unavailable, tell the user to start **Word Live Bridge** from the Start menu. Use mouse automation only if the user explicitly asks for that fallback.
-- Use `word_undo` only on an explicit undo request. Start with one step and inspect the result before considering more; never save automatically after undo.
 
 ## Python formatting
 
@@ -54,16 +53,17 @@ The default profile is a common Polish thesis layout: A4 portrait, Times New Rom
 
 For a request that both replaces all content and asks for academic appearance, call `word_replace_document` once with the complete structured text, then `word_apply_academic_format` once. Do not stop after generating academically worded prose; the visual formatting is part of the request.
 
-## Polish one-letter line-end orphans
+## Polish nonbreaking spaces
 
 - For Polish academic typography, read [references/polish-nonbreaking-spaces.md](references/polish-nonbreaking-spaces.md) before acting.
-- Use `word_audit_polish_line_end_orphans` for a non-mutating check and `word_fix_polish_line_end_orphans` for correction. Do not reproduce this workflow with `word_replace_text` or a series of raw one-letter substitutions.
-- Audit and fix only standalone `a`, `i`, `o`, `u`, `w`, `z` that Word's paginated layout actually places at the end of a visual line. Do not modify every occurrence merely because it matches a text pattern.
-- The fix keeps the visible ordinary U+0020 space and inserts one invisible U+FEFF line-break guard after it because current Microsoft Word honors that legacy zero-width no-break control while failing to honor U+2060 in this workflow. It never creates U+00A0.
-- Footnotes, endnotes, headers and footers are excluded by default. Include them only when the user asks, and never bind titles, references, units, initials or extended conjunctions as part of orphan repair.
-- Protected content includes whole field-bearing paragraphs, generated TOCs, hyperlinks, equations, code-like content and technical strings. The fix re-resolves Word story positions immediately before each edit and applies changes in reverse position order.
-- Keep `save: false` for the first correction pass. Afterward inspect whether pagination changed, whether justified paragraphs were touched and whether `remainingIssues` is zero. Use `word_get_pages` for page-level verification, then call `word_save` only after the user accepts the result.
-- The fix must repaginate and re-audit actual Word line numbers. If Word still breaks at a protected location or any safety check rolls back, do not attempt raw replacements or an improvised repair. Report the exact error and leave the document unsaved.
+- Use `word_audit_polish_nonbreaking_spaces` for the general rule audit. It reports every eligible ordinary-space candidate regardless of where Word currently wraps the line.
+- Use `word_audit_polish_line_end_orphans` when the user asks specifically about one-letter words that actually stand at the end of visual lines. It repaginates Word and compares the physical page and Word line number on both sides of each candidate space.
+- The layout-aware audit checks only standalone `a`, `i`, `o`, `u`, `w`, `z` and their uppercase forms. It reports `page` and `line` for each example. Do not include short conjunctions, titles, references, units or initials in its count.
+- If Word cannot provide physical line information, ask the user to switch the document to Print Layout view. Do not claim that Word Live lacks line awareness while the dedicated line-end audit is available.
+- Both tools are non-mutating. Word Live intentionally exposes no automatic correction command for their findings.
+- Do not turn the audit into a repair by calling `word_replace_text`, inserting U+00A0, adding hidden characters, changing spacing or performing a series of raw substitutions.
+- Leave the extended conjunction convention enabled for diploma, thesis and other academic work unless the user explicitly requests only the minimal one-letter rule.
+- Report the audit count, stories and examples. For the layout-aware audit also report the number of candidates checked and each available page/line location. Make clear that the document was not changed.
 
 ## Pages and document structure
 
@@ -92,7 +92,7 @@ For a request that both replaces all content and asks for academic appearance, c
 - Omit `reference` for Word's automatic numbering. Use a custom mark only when the user explicitly asks for it.
 - Do not invent citations for real academic work. Fictional footnotes are acceptable only for an explicitly labelled test or mock document.
 
-For a compound thesis request, use this dependency order: create structured text and title page; apply academic formatting and heading styles; insert the title-page section break; insert the native TOC; add footnotes; repair actual one-letter line-end orphans; configure page numbers; inspect final pages; update the TOC; save. Re-read pagination after any adjustment that can reflow pages.
+For a compound thesis request, use this dependency order: create structured text and title page; apply academic formatting and heading styles; insert the title-page section break; insert the native TOC; add footnotes; configure page numbers; inspect final pages; update the TOC; save; then run the read-only Polish typography audit if requested. Re-read pagination after any adjustment that can reflow pages.
 
 ## Tables
 

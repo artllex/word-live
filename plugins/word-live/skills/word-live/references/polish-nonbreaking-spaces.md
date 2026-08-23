@@ -1,65 +1,52 @@
-# Polish one-letter line-end orphan repair
+# Polish academic nonbreaking-space audit
 
-This workflow repairs only standalone Polish one-letter words that Microsoft Word's current paginated layout actually places at the end of a visual line. It is not a document-wide spacing-normalization rule.
+This reference defines only what the read-only audits report. Word Live must not automatically replace spaces, insert control characters or otherwise repair the findings.
 
-Eligible words are `a`, `i`, `o`, `u`, `w`, `z`, including uppercase forms. Match complete words only.
+Word Live exposes two distinct audits:
 
-## Representation
+- `word_audit_polish_nonbreaking_spaces` reports all eligible rule candidates in the text, independent of the current visual line layout;
+- `word_audit_polish_line_end_orphans` reports only standalone one-letter Polish words that Word actually places at the end of a visual line after repagination.
 
-Keep the visible separator as ordinary U+0020 SPACE so Word can expand or compress it during justification. Put one invisible U+FEFF ZERO WIDTH NO-BREAK SPACE immediately after the ordinary space:
+## Binding rules
 
-`one-letter word` + `U+0020 SPACE` + `U+FEFF line-break guard` + `following word`
+Flag an ordinary space between the listed expression and the following word or element:
 
-U+FEFF is used here only as a compatibility control for Microsoft Word's line-layout engine. Do not create U+00A0 or U+202F. Do not use U+2060 in this workflow: actual Word testing showed that it did not prevent the requested line break.
+- Every standalone one-letter Polish conjunction or preposition: `a`, `i`, `o`, `u`, `w`, `z`, including uppercase forms.
+- In the extended academic convention: `ale`, `albo`, `ani`, `bądź`, `czy`, `lecz`, `lub`, `oraz`, `więc`. Do not generalize this rule to every short word. Punctuation alone does not create a binding requirement.
+- Titles, abbreviations and references such as `dr`, `prof.`, `nr`, `s.`, `rozdz.`, `rys.`, `tab.`, `art.`, `ust.`, `§` and the element that follows.
+- A number and its unit, symbol, currency or year marker, for example `10 kg`, `25 cm`, `5 ml`, `100 zł`, `10 °C`, `2026 r.`.
+- At least the day and month in a written date, for example `23 sierpnia 2026 r.`.
+- An initial and surname, for example `A. Nowak`.
+- A personal name and its ordinal, for example `Mieszko I` or `Jan Paweł II`.
 
-## Layout-aware eligibility
+Audit body text, titles and heading source paragraphs, captions, footnotes/endnotes, bibliography, table cells, lists, annexes and ordinary text in headers or footers.
 
-1. Repaginate the open document.
-2. Find complete one-letter-word candidates in safe text.
-3. For each candidate, compare the page and line number of the one-letter word with the page and line number of the following word using Word's own layout information.
-4. Report or edit the candidate only when those positions differ.
-5. After each correction pass, repaginate and repeat because moving one word may reflow later lines.
-6. Stop after a bounded number of passes. If an already guarded location still breaks, roll back the entire operation.
+## Actual visual line endings
 
-Do not infer line endings from character counts, page text, paragraph width, or a regular expression alone.
+The layout-aware audit is narrower than the general audit. It checks only standalone `a`, `i`, `o`, `u`, `w`, `z` and uppercase equivalents followed by an ordinary space. It compares Word's physical page and visual line number for the one-letter word with the first character of the following word. A candidate is reported only when those locations differ.
 
-## Default scope
-
-- Include main document text, ordinary headings, captions, bibliography, lists, annexes and table-cell text.
-- Exclude footnotes and endnotes by default.
-- Exclude headers and footers by default.
-- Do not include extended conjunctions, titles, references, units, dates, initials or numeric ranges in this operation. In particular, orphan repair must not alter `dr House`, `s. 33-55`, `s. 58–60` or similar references.
+Do not count extended conjunctions, titles, references, dates, units, years, initials or personal ordinals as one-letter line-end orphans. The tool returns the page and line of each detected orphan and the number of textual candidates it checked. Word must expose paginated line information; Print Layout is the recommended view.
 
 ## Protected content
 
-Never perform raw replacement of individual letters. Do not change:
+Match complete words only. Never perform raw replacement of individual letters.
+
+Do not inspect as candidates:
 
 - URLs or email addresses;
 - source code or code-like paragraphs;
 - file paths or technical identifiers;
 - Word fields, formulas or equations;
-- generated results of an automatic table of contents;
-- hyperlinks.
+- the generated result of an automatic table of contents.
 
-Re-resolve each Word story and character position immediately before applying the change. Apply positions from the end toward the beginning within each story; do not retain live COM Range objects across earlier edits.
+Hyperlink display text, field results and equations remain protected even if they visually contain an eligible sequence. The audit never updates headings, the automatic table of contents or other Word fields.
 
 ## Word Live workflow
 
-1. Use `word_audit_polish_line_end_orphans` for a non-mutating layout audit.
-2. Use `word_fix_polish_line_end_orphans` for an atomic correction. Keep `includeFootnotesEndnotes: false` and `includeHeadersFooters: false` unless the user explicitly requests those stories.
-3. Keep `save: false` during the first pass.
-4. Require the post-change layout audit to return `remainingIssues: 0`. A zero count means Word's actual line layout no longer has the detected orphan, not merely that a control character was inserted.
-5. Inspect `actualLineEndOrphansBefore`, `replacements`, `layoutPasses`, `pagesBefore`, `pagesAfter`, `pageCountChanged`, `justifiedReplacements` and `visualReviewRecommended`.
-6. If Word does not honor the guard, a position check fails, or the final layout audit finds unresolved cases, the operation must roll back as one native Word undo record. Do not fall back to raw replacements.
-7. Save separately with `word_save` only after visual review.
-
-## Final control
-
-After correction:
-
-1. repaginate the document;
-2. confirm that the reported one-letter words moved together with their following words;
-3. verify that ordinary spaces in justified text still expand consistently;
-4. confirm that footnotes, references and numeric ranges were not modified by the default operation;
-5. update the TOC and other fields only when source layout changes require it;
-6. save only after the checks finish.
+1. Use `word_audit_polish_nonbreaking_spaces` for a general academic typography check, report or preview.
+2. Use `word_audit_polish_line_end_orphans` when the request explicitly depends on actual visual line endings.
+3. Keep the requested scope and inclusion options explicit when they differ from the defaults.
+4. For the general audit report `issues`, `byRule`, `byStory`, `protectedRegions`, `examples` and `pages`.
+5. For the layout-aware audit report `actualLineEndOrphans`, `candidatesChecked`, `byStory`, `examples`, `pages` and the returned page/line locations.
+6. State that the operation was read-only and did not save or modify the document.
+7. Do not follow either audit with raw replacements, U+00A0 insertion, hidden joining characters, manual line breaks or formatting changes intended to repair the findings.
