@@ -1,0 +1,22 @@
+# .NET build output
+**/bin/
+**/obj/
+**/.dotnet-home/
+*.user
+*.suo
+.vs/
+
+# Local runtime data and secrets
+bridge-token.txt
+*.log
+
+# Editor and operating-system files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Local packages and archives
+*.zip
+*.nupkg

@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net6.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>WordLiveBridge</AssemblyName>
+    <RootNamespace>WordLiveBridge</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon></ApplicationIcon>
+    <Version>0.1.0</Version>
+    <Authors>Arkadiusz (local)</Authors>
+    <Description>Private local bridge for editing the active Microsoft Word document.</Description>
+  </PropertyGroup>
+</Project>

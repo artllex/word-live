@@ -58,4 +58,3 @@ The repository intentionally keeps the small `bridge/publish` runtime used by th
 - `plugins/word-live/scripts` — build, install, test and uninstall scripts.
 
 The bridge listens only on `127.0.0.1:8766` and authenticates requests using a random token stored outside the repository in the current Windows profile.
-
