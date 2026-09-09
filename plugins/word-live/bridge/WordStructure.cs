@@ -20,6 +20,7 @@ internal sealed partial class WordController
     private const int WdHeaderFooterPrimary = 1;
     private const int WdHeaderFooterFirstPage = 2;
     private const int WdHeaderFooterEvenPages = 3;
+    private const int WdActiveEndAdjustedPageNumber = 1;
     private const int WdStyleTocHeading = -267;
 
     internal static bool RunStructureSelfTest()
@@ -27,6 +28,8 @@ internal sealed partial class WordController
         return BreakTypeId("page") == WdPageBreak &&
                BreakTypeId("section-next-page") == WdSectionBreakNextPage &&
                PageNumberAlignmentId("center") == 1 &&
+               !HasPreviousSection(1) &&
+               HasPreviousSection(2) &&
                FindTextOccurrence("Ala ma kota. Ala ma psa.", "Ala", 2, matchCase: true) == 13 &&
                FindTextOccurrence("Ala", "ala", 1, matchCase: false) == 0 &&
                NormalizePageText("A\rB\vC\f\a") == "A\nB\nC";
@@ -326,9 +329,7 @@ internal sealed partial class WordController
 
                 titleFontObject = titleRange.Font;
                 dynamic titleFont = titleFontObject;
-                titleFont.Name = titleFontName;
-                titleFont.NameAscii = titleFontName;
-                titleFont.NameOther = titleFontName;
+                ApplyFontFamily(titleFontObject, titleFontName);
                 titleFont.Size = (float)titleFontSize;
                 titleFont.Color = PythonSyntax.Rgb(0, 0, 0);
                 titleFont.Bold = -1;
@@ -466,26 +467,34 @@ internal sealed partial class WordController
                     {
                         if (clearEarlierSections)
                         {
-                            ClearPageNumbersInSection(section, location);
+                            ClearPageNumbersInSection(section, location, HasPreviousSection(index));
                         }
                         continue;
                     }
 
                     if (!enabled)
                     {
-                        ClearPageNumbersInSection(section, location);
+                        ClearPageNumbersInSection(section, location, HasPreviousSection(index));
                         configuredSections++;
                         continue;
                     }
 
                     var firstTargetSection = index == startSection;
+                    if (!firstTargetSection)
+                    {
+                        LinkSectionPageNumbersToPrevious(section, location);
+                        configuredSections++;
+                        continue;
+                    }
+
                     ConfigureSectionPageNumbers(
                         section,
                         location,
                         alignmentId,
-                        firstTargetSection,
-                        firstTargetSection ? startAt : 1,
-                        firstTargetSection && skipFirstPage);
+                        true,
+                        startAt,
+                        skipFirstPage,
+                        HasPreviousSection(index));
                     configuredSections++;
                 }
                 finally
@@ -494,7 +503,29 @@ internal sealed partial class WordController
                 }
             }
 
+            if (enabled)
+            {
+                // Configuring a later continuous section can make Word reuse the
+                // PageNumbers collection metadata and clear the restart flag on
+                // the first numbered section. Reapply the requested starting
+                // point after all header/footer parts have been detached.
+                SetSectionPageNumberStart(
+                    sections,
+                    startSection,
+                    location,
+                    startAt,
+                    skipFirstPage);
+            }
+
             document.Repaginate();
+            var verification = VerifyPageNumberConfiguration(
+                (object)document,
+                location,
+                enabled,
+                startSection,
+                startAt,
+                skipFirstPage,
+                clearEarlierSections);
             return FinishEdit(document, args, "set_page_numbers", new
             {
                 enabled,
@@ -505,6 +536,9 @@ internal sealed partial class WordController
                 skipFirstPage,
                 clearEarlierSections,
                 configuredSections,
+                verified = true,
+                earlierSectionsCleared = verification.EarlierSectionsCleared,
+                adjustedStartNumber = verification.AdjustedStartNumber,
                 pages = GetDocumentPageCount((object)document, includeFootnotes: true),
             });
         }
@@ -792,7 +826,8 @@ internal sealed partial class WordController
         int alignment,
         bool restart,
         int startAt,
-        bool skipFirstPage)
+        bool skipFirstPage,
+        bool hasPreviousSection)
     {
         object? pageSetupObject = null;
         object? headersFootersObject = null;
@@ -806,6 +841,7 @@ internal sealed partial class WordController
             pageSetupObject = section.PageSetup;
             dynamic pageSetup = pageSetupObject;
             pageSetup.DifferentFirstPageHeaderFooter = skipFirstPage ? -1 : 0;
+            var oddAndEvenPages = Convert.ToBoolean(pageSetup.OddAndEvenPagesHeaderFooter);
 
             headersFootersObject = location == "header" ? section.Headers : section.Footers;
             dynamic headersFooters = headersFootersObject;
@@ -815,24 +851,31 @@ internal sealed partial class WordController
             dynamic primary = primaryObject;
             dynamic firstPage = firstPageObject;
             dynamic evenPage = evenPageObject;
-            primary.LinkToPrevious = 0;
-            firstPage.LinkToPrevious = 0;
-            evenPage.LinkToPrevious = 0;
+            EnsureIndependentHeaderFooter(primary, hasPreviousSection);
+            EnsureIndependentHeaderFooter(firstPage, hasPreviousSection);
+            EnsureIndependentHeaderFooter(evenPage, hasPreviousSection);
             ClearPageNumbers(primary);
             ClearPageNumbers(firstPage);
             ClearPageNumbers(evenPage);
 
             pageNumbersObject = primary.PageNumbers;
             dynamic pageNumbers = pageNumbersObject;
-            pageNumbers.RestartNumberingAtSection = restart ? -1 : 0;
+            pageNumbers.RestartNumberingAtSection = restart;
             pageNumbers.StartingNumber = restart && skipFirstPage ? Math.Max(0, startAt - 1) : startAt;
             pageNumbers.Add(alignment, !skipFirstPage);
+            pageNumbers.RestartNumberingAtSection = restart;
+            pageNumbers.StartingNumber = restart && skipFirstPage ? Math.Max(0, startAt - 1) : startAt;
 
-            evenPageNumbersObject = evenPage.PageNumbers;
-            dynamic evenPageNumbers = evenPageNumbersObject;
-            evenPageNumbers.RestartNumberingAtSection = restart ? -1 : 0;
-            evenPageNumbers.StartingNumber = restart && skipFirstPage ? Math.Max(0, startAt - 1) : startAt;
-            evenPageNumbers.Add(alignment, true);
+            if (oddAndEvenPages)
+            {
+                evenPageNumbersObject = evenPage.PageNumbers;
+                dynamic evenPageNumbers = evenPageNumbersObject;
+                evenPageNumbers.RestartNumberingAtSection = restart;
+                evenPageNumbers.StartingNumber = restart && skipFirstPage ? Math.Max(0, startAt - 1) : startAt;
+                evenPageNumbers.Add(alignment, true);
+                evenPageNumbers.RestartNumberingAtSection = restart;
+                evenPageNumbers.StartingNumber = restart && skipFirstPage ? Math.Max(0, startAt - 1) : startAt;
+            }
         }
         finally
         {
@@ -846,7 +889,7 @@ internal sealed partial class WordController
         }
     }
 
-    private static void ClearPageNumbersInSection(dynamic section, string location)
+    private static void ClearPageNumbersInSection(dynamic section, string location, bool hasPreviousSection)
     {
         object? headersFootersObject = null;
         try
@@ -860,7 +903,7 @@ internal sealed partial class WordController
                 {
                     headerFooterObject = headersFooters.Item(index);
                     dynamic headerFooter = headerFooterObject;
-                    headerFooter.LinkToPrevious = 0;
+                    EnsureIndependentHeaderFooter(headerFooter, hasPreviousSection);
                     ClearPageNumbers(headerFooter);
                 }
                 finally
@@ -872,6 +915,240 @@ internal sealed partial class WordController
         finally
         {
             ReleaseCom(headersFootersObject);
+        }
+    }
+
+    private static void SetSectionPageNumberStart(
+        dynamic sections,
+        int sectionIndex,
+        string location,
+        int startAt,
+        bool skipFirstPage)
+    {
+        object? sectionObject = null;
+        object? headersFootersObject = null;
+        object? primaryObject = null;
+        object? pageNumbersObject = null;
+        try
+        {
+            sectionObject = sections.Item(sectionIndex);
+            dynamic section = sectionObject;
+            headersFootersObject = location == "header" ? section.Headers : section.Footers;
+            primaryObject = ((dynamic)headersFootersObject).Item(WdHeaderFooterPrimary);
+            pageNumbersObject = ((dynamic)primaryObject).PageNumbers;
+            dynamic pageNumbers = pageNumbersObject;
+            pageNumbers.RestartNumberingAtSection = true;
+            pageNumbers.StartingNumber = skipFirstPage ? Math.Max(0, startAt - 1) : startAt;
+        }
+        finally
+        {
+            ReleaseCom(pageNumbersObject);
+            ReleaseCom(primaryObject);
+            ReleaseCom(headersFootersObject);
+            ReleaseCom(sectionObject);
+        }
+    }
+
+    private static void LinkSectionPageNumbersToPrevious(dynamic section, string location)
+    {
+        object? pageSetupObject = null;
+        object? headersFootersObject = null;
+        try
+        {
+            pageSetupObject = section.PageSetup;
+            ((dynamic)pageSetupObject).DifferentFirstPageHeaderFooter = 0;
+            headersFootersObject = location == "header" ? section.Headers : section.Footers;
+            dynamic headersFooters = headersFootersObject;
+            foreach (var index in new[]
+                     {
+                         WdHeaderFooterPrimary,
+                         WdHeaderFooterFirstPage,
+                         WdHeaderFooterEvenPages,
+                     })
+            {
+                object? headerFooterObject = null;
+                try
+                {
+                    headerFooterObject = headersFooters.Item(index);
+                    ((dynamic)headerFooterObject).LinkToPrevious = -1;
+                }
+                finally
+                {
+                    ReleaseCom(headerFooterObject);
+                }
+            }
+        }
+        finally
+        {
+            ReleaseCom(headersFootersObject);
+            ReleaseCom(pageSetupObject);
+        }
+    }
+
+    private static void EnsureIndependentHeaderFooter(dynamic headerFooter, bool hasPreviousSection)
+    {
+        if (!hasPreviousSection) return;
+
+        headerFooter.LinkToPrevious = 0;
+        if (Convert.ToBoolean(headerFooter.LinkToPrevious))
+        {
+            throw new InvalidOperationException(
+                "Word nie odłączył nagłówka lub stopki od poprzedniej sekcji.");
+        }
+    }
+
+    private static PageNumberVerification VerifyPageNumberConfiguration(
+        object documentObject,
+        string location,
+        bool enabled,
+        int startSection,
+        int startAt,
+        bool skipFirstPage,
+        bool clearEarlierSections)
+    {
+        dynamic document = documentObject;
+        object? sectionsObject = null;
+        try
+        {
+            sectionsObject = document.Sections;
+            dynamic sections = sectionsObject;
+            var sectionCount = (int)sections.Count;
+            var earlierCleared = true;
+            for (var index = 1; index <= sectionCount; index++)
+            {
+                object? sectionObject = null;
+                object? headersFootersObject = null;
+                object? pageSetupObject = null;
+                try
+                {
+                    sectionObject = sections.Item(index);
+                    dynamic section = sectionObject;
+                    headersFootersObject = location == "header" ? section.Headers : section.Footers;
+                    dynamic headersFooters = headersFootersObject;
+                    var totalPageNumbers = 0;
+                    foreach (var headerFooterIndex in new[]
+                             {
+                                 WdHeaderFooterPrimary,
+                                 WdHeaderFooterFirstPage,
+                                 WdHeaderFooterEvenPages,
+                             })
+                    {
+                        object? headerFooterObject = null;
+                        object? pageNumbersObject = null;
+                        try
+                        {
+                            headerFooterObject = headersFooters.Item(headerFooterIndex);
+                            pageNumbersObject = ((dynamic)headerFooterObject).PageNumbers;
+                            totalPageNumbers += (int)((dynamic)pageNumbersObject).Count;
+                        }
+                        finally
+                        {
+                            ReleaseCom(pageNumbersObject);
+                            ReleaseCom(headerFooterObject);
+                        }
+                    }
+
+                    if (index < startSection)
+                    {
+                        if (clearEarlierSections && totalPageNumbers != 0)
+                        {
+                            earlierCleared = false;
+                            throw new InvalidOperationException(
+                                $"Sekcja {index} nadal zawiera pole numeru strony.");
+                        }
+                        continue;
+                    }
+
+                    if (!enabled)
+                    {
+                        if (totalPageNumbers != 0)
+                        {
+                            throw new InvalidOperationException(
+                                $"Sekcja {index} nadal zawiera numer strony mimo wyłączenia numeracji.");
+                        }
+                        continue;
+                    }
+
+                    object? primaryObject = null;
+                    object? primaryPageNumbersObject = null;
+                    try
+                    {
+                        primaryObject = headersFooters.Item(WdHeaderFooterPrimary);
+                        if (index == startSection && index > 1 &&
+                            Convert.ToBoolean(((dynamic)primaryObject).LinkToPrevious))
+                        {
+                            throw new InvalidOperationException(
+                                $"Stopka lub nagłówek sekcji {index} nadal jest połączony z poprzednią sekcją.");
+                        }
+                        primaryPageNumbersObject = ((dynamic)primaryObject).PageNumbers;
+                        if ((int)((dynamic)primaryPageNumbersObject).Count < 1)
+                        {
+                            throw new InvalidOperationException(
+                                $"Sekcja {index} nie zawiera oczekiwanego numeru strony.");
+                        }
+                        if (index == startSection &&
+                            !Convert.ToBoolean(((dynamic)primaryPageNumbersObject).RestartNumberingAtSection))
+                        {
+                            throw new InvalidOperationException(
+                                "Word nie włączył rozpoczęcia numeracji w wybranej sekcji.");
+                        }
+                    }
+                    finally
+                    {
+                        ReleaseCom(primaryPageNumbersObject);
+                        ReleaseCom(primaryObject);
+                    }
+
+                    pageSetupObject = section.PageSetup;
+                    if (index == startSection &&
+                        Convert.ToBoolean(((dynamic)pageSetupObject).DifferentFirstPageHeaderFooter) != skipFirstPage)
+                    {
+                        throw new InvalidOperationException(
+                            "Word ustawił inną regułę pomijania pierwszej strony sekcji.");
+                    }
+                }
+                finally
+                {
+                    ReleaseCom(pageSetupObject);
+                    ReleaseCom(headersFootersObject);
+                    ReleaseCom(sectionObject);
+                }
+            }
+
+            int? adjustedStartNumber = null;
+            if (enabled)
+            {
+                object? startSectionObject = null;
+                object? sectionRangeObject = null;
+                object? pageRangeObject = null;
+                try
+                {
+                    startSectionObject = sections.Item(startSection);
+                    sectionRangeObject = ((dynamic)startSectionObject).Range;
+                    var start = (int)((dynamic)sectionRangeObject).Start;
+                    pageRangeObject = document.Range(start, Math.Min(start + 1, (int)((dynamic)sectionRangeObject).End));
+                    adjustedStartNumber = Convert.ToInt32(
+                        ((dynamic)pageRangeObject).Information[WdActiveEndAdjustedPageNumber]);
+                    var expected = skipFirstPage ? Math.Max(0, startAt - 1) : startAt;
+                    if (adjustedStartNumber.Value != expected)
+                    {
+                        throw new InvalidOperationException(
+                            $"Word rozpoczął numerację od {adjustedStartNumber.Value} zamiast {expected}.");
+                    }
+                }
+                finally
+                {
+                    ReleaseCom(pageRangeObject);
+                    ReleaseCom(sectionRangeObject);
+                    ReleaseCom(startSectionObject);
+                }
+            }
+
+            return new PageNumberVerification(earlierCleared, adjustedStartNumber);
+        }
+        finally
+        {
+            ReleaseCom(sectionsObject);
         }
     }
 
@@ -901,6 +1178,8 @@ internal sealed partial class WordController
             ReleaseCom(pageNumbersObject);
         }
     }
+
+    private static bool HasPreviousSection(int sectionIndex) => sectionIndex > 1;
 
     private static int GetDocumentPageCount(object documentObject, bool includeFootnotes)
     {
@@ -1060,3 +1339,7 @@ internal sealed partial class WordController
             .TrimEnd('\n');
     }
 }
+
+internal sealed record PageNumberVerification(
+    bool EarlierSectionsCleared,
+    int? AdjustedStartNumber);

@@ -2,6 +2,9 @@
 **/bin/
 **/obj/
 **/.dotnet-home/
+**/.dotnet-cli-home/
+.dotnet-cli/
+.validation/
 *.user
 *.suo
 .vs/
@@ -20,3 +23,4 @@ Desktop.ini
 # Local packages and archives
 *.zip
 *.nupkg
+dist/

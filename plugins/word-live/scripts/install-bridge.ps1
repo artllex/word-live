@@ -1,6 +1,6 @@
 ﻿[CmdletBinding()]
 param(
-    [switch]$NoStartup,
+    [switch]$NoStartup = $true,
     [switch]$NoStart,
     [switch]$SkipShortcuts,
     [string]$InstallRoot
@@ -20,7 +20,8 @@ $destinationDirectory = Join-Path $localRoot 'app'
 $expectedFiles = @(
     'WordLiveBridge.dll',
     'WordLiveBridge.runtimeconfig.json',
-    'StartWordLiveBridge.vbs'
+    'StartWordLiveBridge.vbs',
+    'word-live.ico'
 )
 
 $resolvedLocalRoot = [IO.Path]::GetFullPath($localRoot).TrimEnd('\') + '\'
@@ -43,15 +44,22 @@ try {
             $_.CommandLine -and
             $_.CommandLine.IndexOf($installedBridge, [StringComparison]::OrdinalIgnoreCase) -ge 0
         })
-    foreach ($runningBridge in $runningBridges) {
-        Stop-Process -Id $runningBridge.ProcessId -Force -ErrorAction Stop
-    }
     if ($runningBridges.Count -gt 0) {
-        Start-Sleep -Milliseconds 500
+        $stopSignal = $null
+        if (-not [Threading.EventWaitHandle]::TryOpenExisting('Local\WordLiveBridge-5B64FA8D-127F-47B7-9B56-90889EAE37D8-Stop', [ref]$stopSignal)) {
+            throw 'Starszą wersję Word Live Bridge zakończ jednorazowo z ikony w zasobniku. Instalator nie przerwie operacji Worda.'
+        }
+        try { [void]$stopSignal.Set() } finally { $stopSignal.Dispose() }
+        foreach ($runningBridge in $runningBridges) {
+            $bridgeProcess = Get-Process -Id $runningBridge.ProcessId -ErrorAction SilentlyContinue
+            if ($bridgeProcess -and -not $bridgeProcess.WaitForExit(45000)) {
+                throw 'Most nadal pracuje po 45 sekundach. Instalacja została przerwana bez wymuszania zamknięcia.'
+            }
+        }
     }
 }
 catch {
-    Write-Warning 'Nie udało się automatycznie zatrzymać poprzedniej wersji mostu. Jeśli aktualizacja pliku się nie powiedzie, zakończ Word Live Bridge z ikony w zasobniku i uruchom instalator ponownie.'
+    throw
 }
 
 New-Item -ItemType Directory -Path $destinationDirectory -Force | Out-Null
@@ -71,11 +79,18 @@ function New-WordLiveShortcut {
     $shortcut.Arguments = '"' + $launcher + '"'
     $shortcut.WorkingDirectory = $destinationDirectory
     $shortcut.Description = 'Word Live Bridge — bezpośrednia edycja otwartego dokumentu Worda'
+    $shortcut.IconLocation = (Join-Path $destinationDirectory 'word-live.ico') + ',0'
     $shortcut.WindowStyle = 7
     $shortcut.Save()
 }
 
 if (-not $SkipShortcuts) {
+    if ($NoStartup) {
+        $oldStartup = Join-Path ([Environment]::GetFolderPath('Startup')) 'Word Live Bridge.lnk'
+        if (Test-Path -LiteralPath $oldStartup) {
+            Move-Item -LiteralPath $oldStartup -Destination (Join-Path $destinationDirectory ('startup-backup-' + [guid]::NewGuid().ToString() + '.lnk'))
+        }
+    }
     $programsDirectory = [Environment]::GetFolderPath('Programs')
     $programShortcut = Join-Path $programsDirectory 'Word Live Bridge.lnk'
     New-WordLiveShortcut -Path $programShortcut

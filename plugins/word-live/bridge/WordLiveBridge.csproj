@@ -8,9 +8,12 @@
     <AssemblyName>WordLiveBridge</AssemblyName>
     <RootNamespace>WordLiveBridge</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <ApplicationIcon></ApplicationIcon>
+    <ApplicationIcon>..\assets\word-live.ico</ApplicationIcon>
     <Version>0.1.0</Version>
     <Authors>Arkadiusz (local)</Authors>
     <Description>Private local bridge for editing the active Microsoft Word document.</Description>
   </PropertyGroup>
+  <ItemGroup>
+    <Content Include="..\assets\word-live.ico" Link="word-live.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

@@ -37,7 +37,11 @@ if (-not $SkipCodexRegistration) {
 Write-Host ''
 Write-Host 'Word Live Bridge jest gotowy.' -ForegroundColor Green
 if ($bridgeResult.Running) {
-    Write-Host 'Most działa teraz i będzie uruchamiany automatycznie z Windowsem.'
+    if ($bridgeResult.StartsWithWindows) {
+        Write-Host 'Most działa teraz i będzie uruchamiany automatycznie z Windowsem.'
+    } else {
+        Write-Host 'Most działa teraz. Przy kolejnych sesjach rozszerzenie uruchomi go na żądanie.'
+    }
 }
 if ($pluginPageOpened) {
     Write-Host 'Most jest zaktualizowany. Dokończ aktualizację wtyczki w otwartym oknie Codex.'

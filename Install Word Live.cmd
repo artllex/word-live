@@ -10,7 +10,7 @@ if not exist "%WORD_LIVE_INSTALLER%" (
   exit /b 2
 )
 for %%I in ("%WORD_LIVE_INSTALLER%") do cd /d "%%~dpI"
-powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%WORD_LIVE_INSTALLER%"
+powershell.exe -NoLogo -NoProfile -ExecutionPolicy RemoteSigned -File "%WORD_LIVE_INSTALLER%"
 set "WORD_LIVE_EXIT=%ERRORLEVEL%"
 echo.
 if not "%WORD_LIVE_EXIT%"=="0" echo Instalacja nie powiodla sie. Kod: %WORD_LIVE_EXIT%

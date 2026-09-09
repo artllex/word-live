@@ -5,6 +5,7 @@ namespace WordLiveBridge;
 internal static class Program
 {
     private const string MutexName = @"Local\WordLiveBridge-5B64FA8D-127F-47B7-9B56-90889EAE37D8";
+    private const string StopEventName = MutexName + "-Stop";
 
     [STAThread]
     private static int Main(string[] args)
@@ -14,27 +15,54 @@ internal static class Program
             return RunSelfTest();
         }
 
-        using var mutex = new Mutex(initiallyOwned: true, MutexName, out var isFirstInstance);
-        if (!isFirstInstance)
-        {
-            MessageBox.Show(
-                "Word Live Bridge jest już uruchomiony.",
-                "Word Live Bridge",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Information);
-            return 0;
-        }
-
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
+        var stopOnly = args.Contains("--stop", StringComparer.OrdinalIgnoreCase);
+        var ensureStarted = args.Contains("--ensure-started", StringComparer.OrdinalIgnoreCase);
+        var quiet = args.Contains("--quiet", StringComparer.OrdinalIgnoreCase);
         try
         {
-            using var context = new BridgeApplicationContext();
-            Application.Run(context);
+            using var startup = new Mutex(false, MutexName + "-Startup");
+            if (!Acquire(startup, TimeSpan.FromSeconds(quiet ? 5 : 50)))
+                throw new InvalidOperationException("Inne uruchomienie mostu nadal trwa. Spróbuj ponownie później.");
+            using var mutex = new Mutex(false, MutexName);
+            var ownsInstance = false;
+            var ownsStartup = true;
+            try
+            {
+                ownsInstance = Acquire(mutex, TimeSpan.Zero);
+                if (!ownsInstance)
+                {
+                    if (ensureStarted) return 0;
+                    if (!EventWaitHandle.TryOpenExisting(StopEventName, out var previousStop))
+                        throw new InvalidOperationException("Starsza wersja mostu nie obsługuje łagodnego restartu. Zakończ ją z zasobnika systemowego i uruchom most ponownie.");
+                    using (previousStop) previousStop.Set();
+                    ownsInstance = Acquire(mutex, TimeSpan.FromSeconds(45));
+                    if (!ownsInstance)
+                        throw new InvalidOperationException("Poprzedni most nie zakończył pracy w ciągu 45 sekund. Nie przerwano jego operacji Worda. Spróbuj ponownie później.");
+                }
+                if (stopOnly) return 0;
+                using var stop = new EventWaitHandle(false, EventResetMode.ManualReset, StopEventName);
+                stop.Reset();
+                using var context = new BridgeApplicationContext(stop);
+                startup.ReleaseMutex();
+                ownsStartup = false;
+                Application.Run(context);
+            }
+            finally
+            {
+                if (ownsInstance) mutex.ReleaseMutex();
+                if (ownsStartup) startup.ReleaseMutex();
+            }
             return 0;
         }
         catch (Exception error)
         {
+            if (quiet)
+            {
+                Console.Error.WriteLine(error.Message);
+                return 1;
+            }
             MessageBox.Show(
                 $"Nie udało się uruchomić Word Live Bridge.\n\n{error.Message}",
                 "Word Live Bridge",
@@ -42,6 +70,12 @@ internal static class Program
                 MessageBoxIcon.Error);
             return 1;
         }
+    }
+
+    private static bool Acquire(Mutex mutex, TimeSpan timeout)
+    {
+        try { return mutex.WaitOne(timeout); }
+        catch (AbandonedMutexException) { return true; }
     }
 
     private static int RunSelfTest()
@@ -65,7 +99,15 @@ internal static class Program
             var formattingSupportWorks = WordController.RunFormattingSelfTest();
             var structureSupportWorks = WordController.RunStructureSelfTest();
             var typographySupportWorks = WordController.RunTypographySelfTest();
-            var ok = hasRequiredKinds && documentSelectionWorks && tableSupportWorks && formattingSupportWorks && structureSupportWorks && typographySupportWorks;
+            var equationSupportWorks = WordController.RunEquationSelfTest();
+            var safeTextReplacementWorks = WordController.RunTextReplacementSelfTest();
+            var visualSupportWorks = WordController.RunVisualSelfTest();
+            var captionSupportWorks = WordController.RunCaptionSelfTest();
+            var commentSupportWorks = WordController.RunCommentSelfTest();
+            var languageReviewSupportWorks = WordController.RunLanguageReviewSelfTest();
+            var ok = hasRequiredKinds && documentSelectionWorks && tableSupportWorks && formattingSupportWorks &&
+                     structureSupportWorks && typographySupportWorks && equationSupportWorks && safeTextReplacementWorks &&
+                     visualSupportWorks && captionSupportWorks && commentSupportWorks && languageReviewSupportWorks;
             var payload = JsonSerializer.Serialize(new
             {
                 ok,
@@ -75,6 +117,12 @@ internal static class Program
                 formattingSupport = formattingSupportWorks,
                 structureSupport = structureSupportWorks,
                 typographySupport = typographySupportWorks,
+                equationSupport = equationSupportWorks,
+                safeTextReplacement = safeTextReplacementWorks,
+                visualSupport = visualSupportWorks,
+                captionSupport = captionSupportWorks,
+                commentSupport = commentSupportWorks,
+                languageReviewSupport = languageReviewSupportWorks,
                 tokenPath = TokenStore.TokenPath,
             });
             Console.WriteLine(payload);
@@ -90,33 +138,28 @@ internal static class Program
 internal sealed class BridgeApplicationContext : ApplicationContext
 {
     private readonly SynchronizationContext _uiContext;
-    private readonly NotifyIcon _notifyIcon;
+    private readonly System.Windows.Forms.Timer _stopTimer;
+    private readonly EventWaitHandle _stop;
     private readonly WordController _wordController;
     private readonly BridgeServer _server;
     private bool _disposed;
 
-    public BridgeApplicationContext()
+    public BridgeApplicationContext(EventWaitHandle stop)
     {
         _uiContext = new WindowsFormsSynchronizationContext();
         SynchronizationContext.SetSynchronizationContext(_uiContext);
         _wordController = new WordController();
 
-        var menu = new ContextMenuStrip();
-        menu.Items.Add("Stan połączenia", null, ShowStatus);
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Zakończ", null, ExitBridge);
-
-        _notifyIcon = new NotifyIcon
-        {
-            Icon = SystemIcons.Application,
-            Text = "Word Live Bridge — aktywny",
-            ContextMenuStrip = menu,
-            Visible = true,
-        };
-        _notifyIcon.DoubleClick += ShowStatus;
-
+        _stop = stop;
         _server = new BridgeServer(ExecuteOnWordThreadAsync);
         _server.Start();
+        _stopTimer = new System.Windows.Forms.Timer { Interval = 200 };
+        _stopTimer.Tick += (_, _) =>
+        {
+            // Runs on the Word STA thread, only after the current operation returns.
+            if (_stop.WaitOne(0) && _server.PendingCommands == 0) ExitThread();
+        };
+        _stopTimer.Start();
     }
 
     private Task<object> ExecuteOnWordThreadAsync(BridgeCommand command)
@@ -126,6 +169,8 @@ internal sealed class BridgeApplicationContext : ApplicationContext
         {
             try
             {
+                if (_stop.WaitOne(0))
+                    throw new InvalidOperationException("Most jest ponownie uruchamiany. Ponów polecenie za chwilę.");
                 completion.SetResult(_wordController.Execute(command));
             }
             catch (Exception error)
@@ -134,37 +179,6 @@ internal sealed class BridgeApplicationContext : ApplicationContext
             }
         }, null);
         return completion.Task;
-    }
-
-    private void ShowStatus(object? sender, EventArgs e)
-    {
-        try
-        {
-            var result = _wordController.Execute(new BridgeCommand("status", default));
-            var json = JsonSerializer.Serialize(result, JsonDefaults.Options);
-            using var document = JsonDocument.Parse(json);
-            var root = document.RootElement;
-            var name = root.TryGetProperty("document", out var value) ? value.GetString() : "(brak)";
-            var path = root.TryGetProperty("path", out value) ? value.GetString() : string.Empty;
-            MessageBox.Show(
-                $"Most działa.\n\nAktywny dokument: {name}\n{path}",
-                "Word Live Bridge",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Information);
-        }
-        catch (Exception error)
-        {
-            MessageBox.Show(
-                $"Most działa, ale nie można połączyć się z aktywnym dokumentem Worda.\n\n{error.Message}",
-                "Word Live Bridge",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Warning);
-        }
-    }
-
-    private void ExitBridge(object? sender, EventArgs e)
-    {
-        ExitThread();
     }
 
     protected override void ExitThreadCore()
@@ -179,8 +193,8 @@ internal sealed class BridgeApplicationContext : ApplicationContext
         {
             _disposed = true;
             _server.Dispose();
-            _notifyIcon.Visible = false;
-            _notifyIcon.Dispose();
+            _stopTimer.Stop();
+            _stopTimer.Dispose();
         }
         base.Dispose(disposing);
     }

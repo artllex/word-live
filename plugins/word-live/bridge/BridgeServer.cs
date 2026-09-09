@@ -53,6 +53,8 @@ internal sealed class BridgeServer : IDisposable
     private readonly TcpListener _listener = new(IPAddress.Loopback, Port);
     private readonly CancellationTokenSource _shutdown = new();
     private Task? _acceptLoop;
+    private int _pendingCommands;
+    internal int PendingCommands => Volatile.Read(ref _pendingCommands);
 
     internal BridgeServer(Func<BridgeCommand, Task<object>> execute)
     {
@@ -130,8 +132,16 @@ internal sealed class BridgeServer : IDisposable
                 var args = root.TryGetProperty("args", out var argsElement) && argsElement.ValueKind == JsonValueKind.Object
                     ? argsElement.Clone()
                     : default;
-                var result = await _execute(new BridgeCommand(action, args)).ConfigureAwait(false);
-                await WriteJsonAsync(stream, 200, new { ok = true, result }).ConfigureAwait(false);
+                Interlocked.Increment(ref _pendingCommands);
+                try
+                {
+                    var result = await _execute(new BridgeCommand(action, args)).ConfigureAwait(false);
+                    await WriteJsonAsync(stream, 200, new { ok = true, result }).ConfigureAwait(false);
+                }
+                finally
+                {
+                    Interlocked.Decrement(ref _pendingCommands);
+                }
             }
             catch (JsonException)
             {

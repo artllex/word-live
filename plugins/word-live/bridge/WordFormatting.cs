@@ -9,8 +9,11 @@ internal sealed partial class WordController
     private const int WdColorAutomatic = unchecked((int)0xFF000000);
     private const int WdUndefined = 9_999_999;
     private const int WdPaperA4 = 7;
+    private const int WdPaperA3 = 6;
+    private const int WdPaperA5 = 9;
     private const int WdPaperLetter = 2;
     private const int WdPaperLegal = 4;
+    private const int WdPaperCustom = 41;
     private const int WdOrientPortrait = 0;
     private const int WdOrientLandscape = 1;
 
@@ -24,12 +27,17 @@ internal sealed partial class WordController
 
     internal static bool RunFormattingSelfTest()
     {
+        var allSections = ResolveSectionSelection(4, null, null);
+        var selectedSections = ResolveSectionSelection(4, 2, 3);
         return DetectAcademicHeadingLevel("Rozdział 1. Wprowadzenie") == 1 &&
                DetectAcademicHeadingLevel("1.1. Cel i zakres pracy") == 2 &&
                DetectAcademicHeadingLevel("2.3 Metody badawcze") == 2 &&
                DetectAcademicHeadingLevel("2024 rok przyniósł zmiany.") == 0 &&
                BuiltInStyleId("heading9") == -10 &&
-               Math.Abs(CmToPoints(2.54) - 72f) < 0.01f;
+               Math.Abs(CmToPoints(2.54) - 72f) < 0.01f &&
+               allSections == (1, 4) &&
+               selectedSections == (2, 3) &&
+               RunAcademicFormattingGuardSelfTest();
     }
 
     private static object GetFormatting(dynamic document, JsonElement args)
@@ -181,9 +189,7 @@ internal sealed partial class WordController
             var fontName = GetOptionalNullableString(args, "fontName");
             if (fontName is not null)
             {
-                font.Name = fontName;
-                font.NameAscii = fontName;
-                font.NameOther = fontName;
+                ApplyFontFamily(fontObject, fontName);
                 changes.Add("fontName");
             }
 
@@ -341,6 +347,8 @@ internal sealed partial class WordController
     {
         var paperSize = GetOptionalNullableString(args, "paperSize");
         var orientation = GetOptionalNullableString(args, "orientation");
+        var pageWidthCm = GetOptionalNullableDouble(args, "pageWidthCm", 5, 100);
+        var pageHeightCm = GetOptionalNullableDouble(args, "pageHeightCm", 5, 100);
         var topMarginCm = GetOptionalNullableDouble(args, "topMarginCm", 0, 20);
         var bottomMarginCm = GetOptionalNullableDouble(args, "bottomMarginCm", 0, 20);
         var leftMarginCm = GetOptionalNullableDouble(args, "leftMarginCm", 0, 20);
@@ -350,12 +358,16 @@ internal sealed partial class WordController
         var footerDistanceCm = GetOptionalNullableDouble(args, "footerDistanceCm", 0, 10);
         var differentFirstPage = GetOptionalNullableBoolean(args, "differentFirstPage");
         var mirrorMargins = GetOptionalNullableBoolean(args, "mirrorMargins");
+        var startSection = GetOptionalNullableInteger(args, "startSection", 1, 10_000);
+        var endSection = GetOptionalNullableInteger(args, "endSection", 1, 10_000);
 
         int sections;
         var changes = ApplyPageLayoutCore(
             (object)document,
             paperSize,
             orientation,
+            pageWidthCm,
+            pageHeightCm,
             topMarginCm,
             bottomMarginCm,
             leftMarginCm,
@@ -365,182 +377,28 @@ internal sealed partial class WordController
             footerDistanceCm,
             differentFirstPage,
             mirrorMargins,
+            startSection,
+            endSection,
             out sections);
         if (changes.Count == 0)
         {
             throw new ArgumentException("Podaj co najmniej jedną właściwość układu strony.");
         }
 
-        return FinishEdit(document, args, "set_page_layout", new { sections, changes });
+        var selected = ResolveSectionSelection(sections, startSection, endSection);
+        return FinishEdit(document, args, "set_page_layout", new
+        {
+            sections,
+            startSection = selected.Start,
+            endSection = selected.End,
+            changedSections = selected.End - selected.Start + 1,
+            changes,
+        });
     }
 
     private static object ApplyAcademicFormat(dynamic document, JsonElement args)
     {
-        var bodyFontName = GetOptionalNullableString(args, "bodyFontName") ?? "Times New Roman";
-        var bodyFontSize = GetOptionalNullableDouble(args, "bodyFontSize", 8, 24) ?? 12;
-        var chapterHeadingSize = GetOptionalNullableDouble(args, "chapterHeadingSize", 8, 36) ?? 14;
-        var sectionHeadingSize = GetOptionalNullableDouble(args, "sectionHeadingSize", 8, 36) ?? 12;
-        var firstLineIndentCm = GetOptionalNullableDouble(args, "firstLineIndentCm", 0, 5) ?? 1.25;
-        var lineSpacing = GetOptionalString(args, "lineSpacing", "1.5");
-        var topMarginCm = GetOptionalNullableDouble(args, "topMarginCm", 0, 10) ?? 2.5;
-        var bottomMarginCm = GetOptionalNullableDouble(args, "bottomMarginCm", 0, 10) ?? 2.5;
-        var leftMarginCm = GetOptionalNullableDouble(args, "leftMarginCm", 0, 10) ?? 3.5;
-        var rightMarginCm = GetOptionalNullableDouble(args, "rightMarginCm", 0, 10) ?? 2.5;
-        var headingDetection = GetOptionalBoolean(args, "headingDetection", true);
-        var chapterPageBreak = GetOptionalBoolean(args, "chapterPageBreak", true);
-        var chapterAlignment = GetOptionalString(args, "chapterAlignment", "left");
-        var clearDirectFormatting = GetOptionalBoolean(args, "clearDirectFormatting", true);
-
-        object? contentObject = null;
-        object? fontObject = null;
-        object? shadingObject = null;
-        object? paragraphFormatObject = null;
-        object? paragraphsObject = null;
-        var headingCount = 0;
-
-        try
-        {
-            contentObject = document.Content;
-            dynamic content = contentObject;
-            if (clearDirectFormatting)
-            {
-                ResetRangeFormattingCore(content, resetToNormal: true);
-            }
-
-            fontObject = content.Font;
-            dynamic font = fontObject;
-            font.Name = bodyFontName;
-            font.NameAscii = bodyFontName;
-            font.NameOther = bodyFontName;
-            font.Size = (float)bodyFontSize;
-            font.Color = PythonSyntax.Rgb(0, 0, 0);
-            font.Bold = 0;
-            font.Italic = 0;
-            font.Underline = 0;
-
-            shadingObject = content.Shading;
-            ((dynamic)shadingObject).BackgroundPatternColor = WdColorAutomatic;
-
-            paragraphFormatObject = content.ParagraphFormat;
-            dynamic paragraphFormat = paragraphFormatObject;
-            paragraphFormat.Alignment = 3;
-            ApplyLineSpacing(paragraphFormat, lineSpacing);
-            paragraphFormat.FirstLineIndent = CmToPoints(firstLineIndentCm);
-            paragraphFormat.LeftIndent = 0f;
-            paragraphFormat.RightIndent = 0f;
-            paragraphFormat.SpaceBefore = 0f;
-            paragraphFormat.SpaceAfter = 0f;
-            paragraphFormat.KeepWithNext = 0;
-            paragraphFormat.KeepTogether = 0;
-            paragraphFormat.PageBreakBefore = 0;
-            paragraphFormat.WidowControl = -1;
-
-            if (headingDetection)
-            {
-                paragraphsObject = document.Paragraphs;
-                dynamic paragraphs = paragraphsObject;
-                var paragraphCount = (int)paragraphs.Count;
-                for (var index = 1; index <= paragraphCount; index++)
-                {
-                    object? paragraphObject = null;
-                    object? paragraphRangeObject = null;
-                    object? headingFontObject = null;
-                    object? headingFormatObject = null;
-                    try
-                    {
-                        paragraphObject = paragraphs.Item(index);
-                        dynamic paragraph = paragraphObject;
-                        paragraphRangeObject = paragraph.Range;
-                        dynamic paragraphRange = paragraphRangeObject;
-                        var text = StripFinalParagraph((string)paragraphRange.Text).Trim();
-                        var level = DetectAcademicHeadingLevel(text);
-                        if (level == 0)
-                        {
-                            if (text.Length == 0)
-                            {
-                                headingFormatObject = paragraphRange.ParagraphFormat;
-                                ((dynamic)headingFormatObject).FirstLineIndent = 0f;
-                            }
-                            continue;
-                        }
-
-                        headingCount++;
-                        level = Math.Min(level, 9);
-                        paragraphRange.Style = -(level + 1);
-                        headingFontObject = paragraphRange.Font;
-                        dynamic headingFont = headingFontObject;
-                        headingFont.Name = bodyFontName;
-                        headingFont.NameAscii = bodyFontName;
-                        headingFont.NameOther = bodyFontName;
-                        headingFont.Size = (float)(level == 1 ? chapterHeadingSize : sectionHeadingSize);
-                        headingFont.Color = PythonSyntax.Rgb(0, 0, 0);
-                        headingFont.Bold = -1;
-                        headingFont.Italic = 0;
-                        headingFont.Underline = 0;
-
-                        headingFormatObject = paragraphRange.ParagraphFormat;
-                        dynamic headingFormat = headingFormatObject;
-                        headingFormat.Alignment = level == 1 ? AlignmentId(chapterAlignment) : 0;
-                        headingFormat.FirstLineIndent = 0f;
-                        headingFormat.LeftIndent = 0f;
-                        headingFormat.RightIndent = 0f;
-                        headingFormat.SpaceBefore = level == 1 ? 18f : 12f;
-                        headingFormat.SpaceAfter = level == 1 ? 12f : 6f;
-                        headingFormat.KeepWithNext = -1;
-                        headingFormat.KeepTogether = -1;
-                        headingFormat.PageBreakBefore = level == 1 && chapterPageBreak ? -1 : 0;
-                    }
-                    finally
-                    {
-                        ReleaseCom(headingFormatObject);
-                        ReleaseCom(headingFontObject);
-                        ReleaseCom(paragraphRangeObject);
-                        ReleaseCom(paragraphObject);
-                    }
-                }
-            }
-        }
-        finally
-        {
-            ReleaseCom(paragraphsObject);
-            ReleaseCom(paragraphFormatObject);
-            ReleaseCom(shadingObject);
-            ReleaseCom(fontObject);
-            ReleaseCom(contentObject);
-        }
-
-        int sections;
-        var pageChanges = ApplyPageLayoutCore(
-            (object)document,
-            "a4",
-            "portrait",
-            topMarginCm,
-            bottomMarginCm,
-            leftMarginCm,
-            rightMarginCm,
-            0,
-            1.25,
-            1.25,
-            false,
-            false,
-            out sections);
-
-        return FinishEdit(document, args, "apply_academic_format", new
-        {
-            profile = "polish-thesis",
-            bodyFontName,
-            bodyFontSize,
-            lineSpacing,
-            firstLineIndentCm,
-            marginsCm = new { top = topMarginCm, bottom = bottomMarginCm, left = leftMarginCm, right = rightMarginCm },
-            headingDetection,
-            headingsFormatted = headingCount,
-            chapterPageBreak,
-            chapterAlignment,
-            clearDirectFormatting,
-            sections,
-            pageChanges,
-        });
+        return ApplyAcademicFormatSafely(document, args);
     }
 
     private static object GetFormattingRange(
@@ -641,7 +499,7 @@ internal sealed partial class WordController
             fontObject = range.Font;
             dynamic font = fontObject;
             font.Reset();
-            font.HighlightColorIndex = 0;
+            range.HighlightColorIndex = 0;
 
             paragraphFormatObject = range.ParagraphFormat;
             ((dynamic)paragraphFormatObject).Reset();
@@ -749,6 +607,8 @@ internal sealed partial class WordController
         dynamic document,
         string? paperSize,
         string? orientation,
+        double? pageWidthCm,
+        double? pageHeightCm,
         double? topMarginCm,
         double? bottomMarginCm,
         double? leftMarginCm,
@@ -758,11 +618,15 @@ internal sealed partial class WordController
         double? footerDistanceCm,
         bool? differentFirstPage,
         bool? mirrorMargins,
+        int? startSection,
+        int? endSection,
         out int sectionCount)
     {
         var changes = new List<string>();
         if (paperSize is not null) changes.Add("paperSize");
         if (orientation is not null) changes.Add("orientation");
+        if (pageWidthCm.HasValue) changes.Add("pageWidthCm");
+        if (pageHeightCm.HasValue) changes.Add("pageHeightCm");
         if (topMarginCm.HasValue) changes.Add("topMarginCm");
         if (bottomMarginCm.HasValue) changes.Add("bottomMarginCm");
         if (leftMarginCm.HasValue) changes.Add("leftMarginCm");
@@ -780,7 +644,8 @@ internal sealed partial class WordController
             sectionsObject = document.Sections;
             dynamic sections = sectionsObject;
             sectionCount = (int)sections.Count;
-            for (var index = 1; index <= sectionCount; index++)
+            var selected = ResolveSectionSelection(sectionCount, startSection, endSection);
+            for (var index = selected.Start; index <= selected.End; index++)
             {
                 object? sectionObject = null;
                 object? pageSetupObject = null;
@@ -791,6 +656,8 @@ internal sealed partial class WordController
                     dynamic pageSetup = pageSetupObject;
                     if (paperSize is not null) pageSetup.PaperSize = PaperSizeId(paperSize);
                     if (orientation is not null) pageSetup.Orientation = OrientationId(orientation);
+                    if (pageWidthCm.HasValue) pageSetup.PageWidth = CmToPoints(pageWidthCm.Value);
+                    if (pageHeightCm.HasValue) pageSetup.PageHeight = CmToPoints(pageHeightCm.Value);
                     if (topMarginCm.HasValue) pageSetup.TopMargin = CmToPoints(topMarginCm.Value);
                     if (bottomMarginCm.HasValue) pageSetup.BottomMargin = CmToPoints(bottomMarginCm.Value);
                     if (leftMarginCm.HasValue) pageSetup.LeftMargin = CmToPoints(leftMarginCm.Value);
@@ -813,6 +680,31 @@ internal sealed partial class WordController
             ReleaseCom(sectionsObject);
         }
         return changes;
+    }
+
+    private static (int Start, int End) ResolveSectionSelection(
+        int sectionCount,
+        int? startSection,
+        int? endSection)
+    {
+        if (sectionCount < 1)
+        {
+            throw new InvalidOperationException("Dokument nie zawiera sekcji.");
+        }
+
+        var start = startSection ?? 1;
+        var end = endSection ?? (startSection.HasValue ? start : sectionCount);
+        if (start > sectionCount || end > sectionCount)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(startSection),
+                $"Zakres sekcji {start}–{end} wykracza poza dokument zawierający {sectionCount} sekcji.");
+        }
+        if (end < start)
+        {
+            throw new ArgumentException("endSection nie może być mniejszy niż startSection.");
+        }
+        return (start, end);
     }
 
     private static int DetectAcademicHeadingLevel(string text)
@@ -855,10 +747,12 @@ internal sealed partial class WordController
     {
         return value.Trim().ToLowerInvariant() switch
         {
+            "a3" => WdPaperA3,
             "a4" => WdPaperA4,
+            "a5" => WdPaperA5,
             "letter" => WdPaperLetter,
             "legal" => WdPaperLegal,
-            _ => throw new ArgumentException("paperSize musi mieć wartość a4, letter albo legal."),
+            _ => throw new ArgumentException("paperSize musi mieć wartość a3, a4, a5, letter albo legal."),
         };
     }
 
@@ -963,9 +857,12 @@ internal sealed partial class WordController
 
     private static string? PaperSizeName(int? value) => value switch
     {
+        WdPaperA3 => "a3",
         WdPaperA4 => "a4",
+        WdPaperA5 => "a5",
         WdPaperLetter => "letter",
         WdPaperLegal => "legal",
+        WdPaperCustom => "custom",
         _ => null,
     };
 

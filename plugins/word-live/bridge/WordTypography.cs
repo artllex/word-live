@@ -6,6 +6,7 @@ namespace WordLiveBridge;
 
 internal sealed partial class WordController
 {
+    private const string FlexibleLineBreakGuard = "\uFEFF";
     private const int WdMainTextStory = 1;
     private const int WdFootnotesStory = 2;
     private const int WdEndnotesStory = 3;
@@ -74,7 +75,9 @@ internal sealed partial class WordController
                IsNativeOneLetterCandidate(" ", "a ", "b") &&
                IsNativeOneLetterCandidate("(", "W ", "d") &&
                !IsNativeOneLetterCandidate("ł", "a ", "b") &&
-               !IsNativeOneLetterCandidate(" ", "i ", ".");
+               !IsNativeOneLetterCandidate(" ", "i ", ".") &&
+               " " + FlexibleLineBreakGuard == " \uFEFF" &&
+               !(" " + FlexibleLineBreakGuard).Contains('\u00A0');
     }
 
     private static object AuditPolishNonbreakingSpaces(dynamic document, JsonElement args)
@@ -117,6 +120,179 @@ internal sealed partial class WordController
             layoutAware = true,
             readOnly = true,
         };
+    }
+
+    private static object FixPolishLineEndOrphans(dynamic document, JsonElement args)
+    {
+        var includeNotes = GetOptionalBoolean(args, "includeFootnotesEndnotes", false);
+        var includeHeadersFooters = GetOptionalBoolean(args, "includeHeadersFooters", false);
+        var maxPasses = GetOptionalInteger(args, "maxPasses", 8, 1, 12);
+        var updateTablesOfContents = GetOptionalBoolean(args, "updateTablesOfContents", true);
+        var shouldSave = GetOptionalBoolean(args, "save", true);
+        var maxExamples = GetOptionalInteger(args, "maxExamples", 50, 0, 500);
+        var scanArgs = new PolishLineEndOrphanScanOptions(
+            IncludeFootnotesEndnotes: includeNotes,
+            IncludeHeadersFooters: includeHeadersFooters,
+            MaxExamples: maxExamples);
+
+        object? applicationObject = null;
+        object? undoRecordObject = null;
+        var undoRecordStarted = false;
+        var changesApplied = false;
+        var layoutPasses = 0;
+        var replacements = 0;
+        var tablesOfContentsUpdated = 0;
+
+        try
+        {
+            document.Repaginate();
+            var pagesBefore = GetDocumentPageCount((object)document, includeFootnotes: true);
+            var initial = ScanPolishLineEndOrphans((object)document, scanArgs);
+
+            if (initial.Total == 0)
+            {
+                return new
+                {
+                    document = (string)document.Name,
+                    action = "fix_polish_line_end_orphans",
+                    scope = "document",
+                    replacements = 0,
+                    actualLineEndOrphansBefore = 0,
+                    remainingIssues = 0,
+                    pagesBefore,
+                    pagesAfter = pagesBefore,
+                    pageCountChanged = false,
+                    layoutPasses = 0,
+                    tablesOfContentsUpdated = 0,
+                    saved = (bool)document.Saved,
+                    visualSpace = "U+0020",
+                    lineBreakControl = "U+FEFF ZERO WIDTH NO-BREAK SPACE (Word-compatible legacy control)",
+                    zeroWidthNoBreakControlsInserted = 0,
+                    usesU00A0 = false,
+                    layoutAware = true,
+                    atomicUndoRecord = true,
+                    visualReviewRecommended = false,
+                };
+            }
+
+            applicationObject = document.Application;
+            undoRecordObject = ((dynamic)applicationObject).UndoRecord;
+            ((dynamic)undoRecordObject).StartCustomRecord("Word Live: naprawa sierotek");
+            undoRecordStarted = true;
+
+            var current = initial;
+            while (current.Total > 0 && layoutPasses < maxPasses)
+            {
+                if (current.RepairTargets.Count != current.Total)
+                {
+                    throw new InvalidOperationException(
+                        "Audyt nie zwrócił jednoznacznej pozycji dla każdej sierotki. Zmian nie zastosowano.");
+                }
+
+                changesApplied = true;
+                ApplyLineEndOrphanRepairs((object)document, current.RepairTargets);
+                replacements += current.RepairTargets.Count;
+                layoutPasses++;
+                document.Repaginate();
+                current = ScanPolishLineEndOrphans((object)document, scanArgs);
+            }
+
+            if (current.Total > 0)
+            {
+                throw new InvalidOperationException(
+                    $"Po {maxPasses} przebiegach pozostało {current.Total} sierotek. Zmiany zostaną wycofane.");
+            }
+
+            if (updateTablesOfContents)
+            {
+                tablesOfContentsUpdated = UpdateAllTablesOfContentsIfPresent((object)document);
+                if (tablesOfContentsUpdated > 0)
+                {
+                    document.Repaginate();
+                    current = ScanPolishLineEndOrphans((object)document, scanArgs);
+                    while (current.Total > 0 && layoutPasses < maxPasses)
+                    {
+                        if (current.RepairTargets.Count != current.Total)
+                        {
+                            throw new InvalidOperationException(
+                                "Po aktualizacji spisu treści audyt nie zwrócił jednoznacznych pozycji. Zmiany zostaną wycofane.");
+                        }
+
+                        changesApplied = true;
+                        ApplyLineEndOrphanRepairs((object)document, current.RepairTargets);
+                        replacements += current.RepairTargets.Count;
+                        layoutPasses++;
+                        document.Repaginate();
+                        current = ScanPolishLineEndOrphans((object)document, scanArgs);
+                    }
+                }
+            }
+
+            document.Repaginate();
+            var final = ScanPolishLineEndOrphans((object)document, scanArgs);
+            if (final.Total > 0)
+            {
+                throw new InvalidOperationException(
+                    $"Kontrola końcowa nadal wykrywa {final.Total} sierotek. Zmiany zostaną wycofane.");
+            }
+
+            var pagesAfter = GetDocumentPageCount((object)document, includeFootnotes: true);
+            ((dynamic)undoRecordObject).EndCustomRecord();
+            undoRecordStarted = false;
+
+            if (shouldSave)
+            {
+                document.Save();
+            }
+
+            return new
+            {
+                document = (string)document.Name,
+                action = "fix_polish_line_end_orphans",
+                scope = "document",
+                replacements,
+                actualLineEndOrphansBefore = initial.Total,
+                initial.ByStory,
+                initial.ProtectedRegions,
+                initial.Examples,
+                remainingIssues = final.Total,
+                remainingExamples = final.Examples,
+                pagesBefore,
+                pagesAfter,
+                pageCountChanged = pagesBefore != pagesAfter,
+                layoutPasses,
+                tablesOfContentsUpdated,
+                saved = (bool)document.Saved,
+                visualSpace = "U+0020",
+                lineBreakControl = "U+FEFF ZERO WIDTH NO-BREAK SPACE (Word-compatible legacy control)",
+                zeroWidthNoBreakControlsInserted = replacements,
+                usesU00A0 = false,
+                layoutAware = true,
+                atomicUndoRecord = true,
+                visualReviewRecommended = replacements > 0 || pagesBefore != pagesAfter,
+            };
+        }
+        catch (Exception error)
+        {
+            if (undoRecordStarted)
+            {
+                try { ((dynamic)undoRecordObject!).EndCustomRecord(); }
+                catch { }
+            }
+            if (changesApplied)
+            {
+                try { document.Undo(1); }
+                catch { }
+            }
+            throw new InvalidOperationException(
+                "Naprawa sierotek nie przeszła kontroli bezpieczeństwa i została automatycznie wycofana. Dokumentu nie zapisano.",
+                error);
+        }
+        finally
+        {
+            ReleaseCom(undoRecordObject);
+            ReleaseCom(applicationObject);
+        }
     }
 
     private static TypographyScanSummary ScanPolishNonbreakingSpaces(
@@ -205,16 +381,38 @@ internal sealed partial class WordController
         object documentObject,
         JsonElement args)
     {
-        dynamic document = documentObject;
         var scope = GetOptionalString(args, "scope", "document").Trim().ToLowerInvariant();
         if (scope is not ("document" or "selection"))
         {
             throw new ArgumentException("scope musi mieć wartość document albo selection.");
         }
 
-        var includeNotes = GetOptionalBoolean(args, "includeFootnotesEndnotes", true);
-        var includeHeadersFooters = GetOptionalBoolean(args, "includeHeadersFooters", true);
-        var maxExamples = GetOptionalInteger(args, "maxExamples", 50, 0, 500);
+        return ScanPolishLineEndOrphans(
+            documentObject,
+            scope,
+            GetOptionalBoolean(args, "includeFootnotesEndnotes", true),
+            GetOptionalBoolean(args, "includeHeadersFooters", true),
+            GetOptionalInteger(args, "maxExamples", 50, 0, 500));
+    }
+
+    private static TypographyScanSummary ScanPolishLineEndOrphans(
+        object documentObject,
+        PolishLineEndOrphanScanOptions options) =>
+        ScanPolishLineEndOrphans(
+            documentObject,
+            "document",
+            options.IncludeFootnotesEndnotes,
+            options.IncludeHeadersFooters,
+            options.MaxExamples);
+
+    private static TypographyScanSummary ScanPolishLineEndOrphans(
+        object documentObject,
+        string scope,
+        bool includeNotes,
+        bool includeHeadersFooters,
+        int maxExamples)
+    {
+        dynamic document = documentObject;
         var summary = new TypographyScanSummary(scope, maxExamples);
 
         if (scope == "selection")
@@ -230,6 +428,7 @@ internal sealed partial class WordController
                     documentObject,
                     rangeObject,
                     storyType,
+                    1,
                     "selection",
                     summary);
             }
@@ -260,6 +459,7 @@ internal sealed partial class WordController
                         documentObject,
                         rangeObject,
                         storyType,
+                        linkedRange,
                         StoryName(storyType, linkedRange),
                         summary);
                     try { nextRangeObject = ((dynamic)rangeObject).NextStoryRange; }
@@ -321,6 +521,7 @@ internal sealed partial class WordController
         object documentObject,
         object rangeObject,
         int storyType,
+        int linkedRange,
         string storyName,
         TypographyScanSummary summary)
     {
@@ -357,6 +558,10 @@ internal sealed partial class WordController
 
             summary.AddRule("one-letter-line-end-orphan", 1);
             summary.AddStory(storyName, 1);
+            summary.RepairTargets.Add(new TypographyRepairTarget(
+                storyType,
+                linkedRange,
+                candidate.SpacePosition));
             summary.AddExample(new TypographyIssue(
                 "one-letter-line-end-orphan",
                 storyName,
@@ -421,13 +626,39 @@ internal sealed partial class WordController
             segmentRange.SetRange(segmentStart, segmentEnd);
             string text = Convert.ToString((object?)segmentRange.Text) ?? string.Empty;
 
-            // After fields and other structural objects have been cut out, Word's native
-            // character span must map one-to-one to the returned text. Never guess positions
-            // if a future object type violates that invariant.
             if (text.Length != segmentEnd - segmentStart)
             {
-                throw new InvalidOperationException(
-                    "Word zwrócił niejednoznaczne mapowanie znaków poza obszarem chronionym. Audyt został przerwany zamiast zgadywać pozycje wierszy.");
+                // End-of-cell markers, tracked revisions and a few other native Word
+                // structures can return more than one textual character for a single
+                // native position. Isolate the small ambiguous area and inspect its
+                // positions individually instead of abandoning the complete document.
+                if (segmentEnd - segmentStart > 256)
+                {
+                    var middle = segmentStart + ((segmentEnd - segmentStart) / 2);
+                    AddNativeOneLetterCandidatesFromPlainSegment(
+                        parentRangeObject,
+                        segmentStart,
+                        Math.Min(segmentEnd, middle + 2),
+                        parentStart,
+                        parentEnd,
+                        candidates);
+                    AddNativeOneLetterCandidatesFromPlainSegment(
+                        parentRangeObject,
+                        Math.Max(segmentStart, middle - 2),
+                        segmentEnd,
+                        parentStart,
+                        parentEnd,
+                        candidates);
+                }
+                else
+                {
+                    AddNativeOneLetterCandidatesByPosition(
+                        parentRangeObject,
+                        segmentStart,
+                        segmentEnd,
+                        candidates);
+                }
+                return;
             }
 
             var segmentCandidates = PolishNonbreakingSpaceEngine.FindCandidates(
@@ -451,10 +682,11 @@ internal sealed partial class WordController
                 var following = GetNativeCharacter(parentRangeObject, followingPosition);
                 if (!IsNativeOneLetterCandidate(previous, matchText, following)) continue;
 
-                candidates.Add(new NativeOneLetterCandidate(
+                AddNativeOneLetterCandidate(
+                    candidates,
                     letterPosition,
                     spacePosition,
-                    followingPosition));
+                    followingPosition);
             }
         }
         finally
@@ -472,6 +704,122 @@ internal sealed partial class WordController
     }
 
     private static bool IsAuditWordCharacter(char value) => char.IsLetterOrDigit(value) || value == '_';
+
+    private static void ApplyLineEndOrphanRepairs(
+        object documentObject,
+        IReadOnlyList<TypographyRepairTarget> repairs)
+    {
+        foreach (var group in repairs
+                     .GroupBy(item => (item.StoryType, item.LinkedRange))
+                     .OrderBy(item => item.Key.StoryType)
+                     .ThenBy(item => item.Key.LinkedRange))
+        {
+            object? storyRangeObject = null;
+            try
+            {
+                storyRangeObject = GetLinkedStoryRange(documentObject, group.Key.StoryType, group.Key.LinkedRange)
+                    ?? throw new InvalidOperationException(
+                        "Nie można ponownie odnaleźć fragmentu dokumentu przed naprawą sierotki.");
+
+                foreach (var repair in group.OrderByDescending(item => item.Position))
+                {
+                    object? replacementRangeObject = null;
+                    try
+                    {
+                        replacementRangeObject = ((dynamic)storyRangeObject).Duplicate;
+                        dynamic replacementRange = replacementRangeObject;
+                        replacementRange.SetRange(repair.Position, repair.Position + 1);
+                        var actual = Convert.ToString(replacementRange.Text) ?? string.Empty;
+                        if (!string.Equals(actual, " ", StringComparison.Ordinal))
+                        {
+                            throw new InvalidOperationException(
+                                $"Kontrola pozycji {repair.Position} nie znalazła oczekiwanej zwykłej spacji. Dokument nie zostanie zapisany.");
+                        }
+
+                        // Keep the visible, justifiable U+0020 space. U+FEFF is an invisible
+                        // Word-compatible line-break guard placed immediately after it.
+                        replacementRange.Text = " " + FlexibleLineBreakGuard;
+                    }
+                    finally
+                    {
+                        ReleaseCom(replacementRangeObject);
+                    }
+                }
+            }
+            finally
+            {
+                ReleaseCom(storyRangeObject);
+            }
+        }
+    }
+
+    private static void AddNativeOneLetterCandidatesByPosition(
+        object parentRangeObject,
+        int segmentStart,
+        int segmentEnd,
+        ICollection<NativeOneLetterCandidate> candidates)
+    {
+        if (segmentEnd - segmentStart < 3) return;
+        var nativeCharacters = new string[segmentEnd - segmentStart];
+        for (var index = 0; index < nativeCharacters.Length; index++)
+        {
+            nativeCharacters[index] = GetNativeCharacter(parentRangeObject, segmentStart + index);
+        }
+
+        for (var index = 0; index + 2 < nativeCharacters.Length; index++)
+        {
+            var previous = index > 0 ? nativeCharacters[index - 1] : string.Empty;
+            var matchText = nativeCharacters[index] + nativeCharacters[index + 1];
+            var following = nativeCharacters[index + 2];
+            if (!IsNativeOneLetterCandidate(previous, matchText, following)) continue;
+            AddNativeOneLetterCandidate(
+                candidates,
+                segmentStart + index,
+                segmentStart + index + 1,
+                segmentStart + index + 2);
+        }
+    }
+
+    private static void AddNativeOneLetterCandidate(
+        ICollection<NativeOneLetterCandidate> candidates,
+        int letterPosition,
+        int spacePosition,
+        int followingPosition)
+    {
+        if (candidates.Any(item => item.SpacePosition == spacePosition)) return;
+        candidates.Add(new NativeOneLetterCandidate(letterPosition, spacePosition, followingPosition));
+    }
+
+    private static object? GetLinkedStoryRange(object documentObject, int storyType, int linkedRange)
+    {
+        object? current = TryGetFirstStoryRange(documentObject, storyType);
+        for (var index = 1; current is not null && index < linkedRange; index++)
+        {
+            object? next = null;
+            try { next = ((dynamic)current).NextStoryRange; }
+            catch (COMException) { next = null; }
+            ReleaseCom(current);
+            current = next;
+        }
+        return current;
+    }
+
+    private static int UpdateAllTablesOfContentsIfPresent(object documentObject)
+    {
+        object? tablesOfContentsObject = null;
+        try
+        {
+            tablesOfContentsObject = ((dynamic)documentObject).TablesOfContents;
+            dynamic tablesOfContents = tablesOfContentsObject;
+            return (int)tablesOfContents.Count == 0
+                ? 0
+                : UpdateTablesOfContentsCore(tablesOfContents, tableIndex: null, pageNumbersOnly: false);
+        }
+        finally
+        {
+            ReleaseCom(tablesOfContentsObject);
+        }
+    }
 
     private static string GetNativeCharacter(object parentRangeObject, int position)
     {
@@ -1253,6 +1601,7 @@ internal sealed class TypographyScanSummary
     internal Dictionary<string, int> ByRule { get; } = new(StringComparer.Ordinal);
     internal Dictionary<string, int> ByStory { get; } = new(StringComparer.Ordinal);
     internal List<TypographyIssue> Examples { get; } = new();
+    internal List<TypographyRepairTarget> RepairTargets { get; } = new();
     internal int ProtectedRegions { get; set; }
     internal int CandidatesChecked { get; set; }
     internal int Total => ByRule.Values.Sum();
@@ -1266,6 +1615,11 @@ internal sealed class TypographyScanSummary
 }
 
 internal sealed record TypographyIssue(string Rule, string Story, int? Page, int? Line, int Position, string Context);
+internal sealed record TypographyRepairTarget(int StoryType, int LinkedRange, int Position);
+internal sealed record PolishLineEndOrphanScanOptions(
+    bool IncludeFootnotesEndnotes,
+    bool IncludeHeadersFooters,
+    int MaxExamples);
 internal sealed record VisualBoundary(int LeftPage, int LeftLine, int RightPage, int RightLine, bool IsLineBreak);
 internal sealed record NativeOneLetterCandidate(int LetterPosition, int SpacePosition, int FollowingPosition);
 internal readonly record struct TextInterval(int Start, int End);

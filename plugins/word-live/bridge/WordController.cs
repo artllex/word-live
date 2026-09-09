@@ -26,7 +26,7 @@ internal sealed partial class WordController
             catch (COMException error)
             {
                 throw new InvalidOperationException(
-                    "Nie można połączyć się z otwartym Wordem. Otwórz dokument w klasycznej aplikacji Microsoft Word i spróbuj ponownie.",
+                    $"Word odrzucił operację „{command.Action}” (HRESULT 0x{error.HResult:X8}): {error.Message}",
                     error);
             }
         }
@@ -39,7 +39,16 @@ internal sealed partial class WordController
 
         try
         {
-            applicationObject = NativeWord.GetRunningApplication();
+            try
+            {
+                applicationObject = NativeWord.GetRunningApplication();
+            }
+            catch (COMException error)
+            {
+                throw new InvalidOperationException(
+                    "Nie można połączyć się z otwartym Wordem. Otwórz dokument w klasycznej aplikacji Microsoft Word i spróbuj ponownie.",
+                    error);
+            }
             dynamic application = applicationObject;
 
             if (command.Action == "list_documents")
@@ -57,14 +66,35 @@ internal sealed partial class WordController
                 "replace_document" => ReplaceDocument(document, command.Args),
                 "replace_selection" => ReplaceSelection(document, command.Args),
                 "insert_text" => InsertText(document, command.Args),
+                "find_text" => FindText(document, command.Args),
                 "replace_text" => ReplaceText(document, command.Args),
                 "insert_python_code" => InsertPythonCode(document, command.Args),
+                "insert_equation" => InsertEquation(document, command.Args),
+                "list_equations" => ListEquations(document, command.Args),
+                "get_equation" => GetEquation(document, command.Args),
+                "replace_equation" => ReplaceEquation(document, command.Args),
+                "delete_equation" => DeleteEquation(document, command.Args),
                 "get_formatting" => GetFormatting(document, command.Args),
+                "get_page_layout" => GetPageLayout(document, command.Args),
                 "clear_formatting" => ClearFormatting(document, command.Args),
                 "format_text" => FormatText(document, command.Args),
                 "format_paragraphs" => FormatParagraphs(document, command.Args),
                 "apply_style" => ApplyStyle(document, command.Args),
                 "set_page_layout" => SetPageLayout(document, command.Args),
+                "set_columns" => SetColumns(document, command.Args),
+                "list_visuals" => ListVisuals(document),
+                "insert_image" => InsertImage(document, command.Args),
+                "update_visual" => UpdateVisual(document, command.Args),
+                "delete_visual" => DeleteVisual(document, command.Args),
+                "insert_chart" => InsertChart(document, command.Args),
+                "get_chart" => GetChart(document, command.Args),
+                "update_chart" => UpdateChart(document, command.Args),
+                "list_captions" => ListCaptions(document),
+                "insert_caption" => InsertCaption(document, command.Args),
+                "list_tables_of_figures" => ListTablesOfFigures(document),
+                "insert_table_of_figures" => InsertTableOfFigures(document, command.Args),
+                "update_tables_of_figures" => UpdateTablesOfFigures(document, command.Args),
+                "insert_caption_cross_reference" => InsertCaptionCrossReference(document, command.Args),
                 "apply_academic_format" => ApplyAcademicFormat(document, command.Args),
                 "get_pages" => GetPages(document, command.Args),
                 "insert_break" => InsertBreak(document, command.Args),
@@ -72,10 +102,23 @@ internal sealed partial class WordController
                 "insert_table_of_contents" => InsertTableOfContents(document, command.Args),
                 "update_tables_of_contents" => UpdateTablesOfContents(document, command.Args),
                 "set_page_numbers" => SetPageNumbers(document, command.Args),
+                "list_comments" => ListComments(document, command.Args),
+                "get_comment" => GetComment(document, command.Args),
+                "insert_comment" => InsertComment(document, command.Args),
+                "add_comment_reply" => AddCommentReply(document, command.Args),
+                "update_comment" => UpdateComment(document, command.Args),
+                "delete_comment" => DeleteComment(document, command.Args),
+                "get_language_review_guide" => GetLanguageReviewGuide(document),
+                "get_proofing_errors" => GetProofingErrors(document, command.Args),
+                "create_language_audit" => CreateLanguageAudit(document, command.Args),
+                "list_language_audits" => ListLanguageAudits(document, command.Args),
+                "apply_language_fixes" => ApplyLanguageFixes(document, command.Args),
+                "clear_language_audit" => ClearLanguageAudit(document, command.Args),
                 "list_footnotes" => ListFootnotes(document),
                 "insert_footnote" => InsertFootnote(document, command.Args),
                 "audit_polish_nonbreaking_spaces" => AuditPolishNonbreakingSpaces(document, command.Args),
                 "audit_polish_line_end_orphans" => AuditPolishLineEndOrphans(document, command.Args),
+                "fix_polish_line_end_orphans" => FixPolishLineEndOrphans(document, command.Args),
                 "list_tables" => ListTables(document),
                 "get_table" => GetTableData(document, command.Args),
                 "insert_table" => InsertTable(document, command.Args),
@@ -360,51 +403,7 @@ internal sealed partial class WordController
 
     private static object ReplaceText(dynamic document, JsonElement args)
     {
-        var find = NormalizeForWord(GetRequiredString(args, "find"));
-        if (find.Length == 0) throw new ArgumentException("find nie może być pusty.");
-        var replacement = NormalizeForWord(GetRequiredString(args, "replace"));
-        var replaceAll = GetOptionalBoolean(args, "all", true);
-        var matchCase = GetOptionalBoolean(args, "matchCase", true);
-        var comparison = matchCase ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
-        object? contentObject = null;
-
-        try
-        {
-            contentObject = document.Content;
-            dynamic content = contentObject;
-            var source = (string)content.Text;
-            var matches = new List<int>();
-            var offset = 0;
-            while (offset <= source.Length - find.Length)
-            {
-                var found = source.IndexOf(find, offset, comparison);
-                if (found < 0) break;
-                matches.Add(found);
-                if (!replaceAll) break;
-                offset = found + find.Length;
-            }
-
-            foreach (var start in matches.AsEnumerable().Reverse())
-            {
-                object? matchObject = null;
-                try
-                {
-                    matchObject = document.Range(start, start + find.Length);
-                    dynamic match = matchObject;
-                    match.Text = replacement;
-                }
-                finally
-                {
-                    ReleaseCom(matchObject);
-                }
-            }
-
-            return FinishEdit(document, args, "replace_text", new { replacements = matches.Count });
-        }
-        finally
-        {
-            ReleaseCom(contentObject);
-        }
+        return ReplaceTextSafely(document, args);
     }
 
     private static object InsertPythonCode(dynamic document, JsonElement args)
@@ -459,6 +458,7 @@ internal sealed partial class WordController
         }
 
         var spans = PythonSyntax.Analyze(code);
+        string? codeBookmark = null;
         object? codeRangeObject = null;
         try
         {
@@ -490,6 +490,8 @@ internal sealed partial class WordController
                     ReleaseCom(tokenRangeObject);
                 }
             }
+
+            codeBookmark = AddWordLiveCodeBookmark((object)document, codeRangeObject);
         }
         finally
         {
@@ -502,6 +504,8 @@ internal sealed partial class WordController
             characters = code.Length,
             syntaxSpans = spans.Count,
             font = "Consolas 10 pt",
+            codeBookmark,
+            protectedFromAcademicFormatting = true,
         });
     }
 

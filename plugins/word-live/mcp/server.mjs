@@ -3,6 +3,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
+import { manageBridge } from './lifecycle.mjs';
 
 const BRIDGE_HOST = "127.0.0.1";
 const BRIDGE_PORT = 8766;
@@ -59,7 +60,141 @@ const paragraphRangeProperties = {
   },
 };
 
+const sectionRangeProperties = {
+  startSection: {
+    type: "integer",
+    minimum: 1,
+    description: "First one-based section to inspect or change. Omit both section bounds to use every section.",
+  },
+  endSection: {
+    type: "integer",
+    minimum: 1,
+    description: "Last one-based section to inspect or change. Defaults to startSection when only startSection is supplied.",
+  },
+};
+
+const visualInsertionProperties = {
+  location: {
+    type: "string",
+    enum: ["start", "end", "selection", "position", "before-paragraph", "after-paragraph", "before-text", "after-text"],
+    default: "selection",
+  },
+  paragraph: { type: "integer", minimum: 1 },
+  characterPosition: { type: "integer", minimum: 0 },
+  anchorText: { type: "string", minLength: 1 },
+  occurrence: { type: "integer", minimum: 1, maximum: 10000, default: 1 },
+  matchCase: { type: "boolean", default: true },
+};
+
+const visualFormattingProperties = {
+  widthCm: { type: "number", minimum: 0.1, maximum: 100 },
+  heightCm: { type: "number", minimum: 0.1, maximum: 100 },
+  lockAspectRatio: { type: "boolean", default: true },
+  alignment: { type: "string", enum: ["left", "center", "right"] },
+  wrap: {
+    type: "string",
+    enum: ["inline", "square", "tight", "through", "top-bottom", "behind", "in-front"],
+  },
+  alternativeText: { type: "string" },
+  title: { type: "string" },
+  rotationDegrees: { type: "number", minimum: -360, maximum: 360 },
+  cropLeftCm: { type: "number", minimum: 0, maximum: 100 },
+  cropRightCm: { type: "number", minimum: 0, maximum: 100 },
+  cropTopCm: { type: "number", minimum: 0, maximum: 100 },
+  cropBottomCm: { type: "number", minimum: 0, maximum: 100 },
+};
+
+const chartSeries = {
+  type: "array",
+  minItems: 1,
+  items: {
+    type: "object",
+    properties: {
+      name: { type: "string", minLength: 1 },
+      values: { type: "array", minItems: 1, items: { type: "number" } },
+      color: { type: "string", pattern: "^#[0-9A-Fa-f]{6}$" },
+    },
+    required: ["name", "values"],
+    additionalProperties: false,
+  },
+};
+
+const languageAuditIssue = {
+  type: "object",
+  properties: {
+    original: { type: "string", minLength: 1, description: "Exact current Word text to review." },
+    replacement: { type: "string", description: "Proposed replacement; may be empty when deleting an accidental repetition." },
+    category: {
+      type: "string",
+      enum: ["spelling", "missing-letter", "repetition", "grammar", "punctuation", "style", "clarity", "other"],
+    },
+    reason: { type: "string", minLength: 1 },
+    severity: { type: "string", enum: ["certain", "review"], default: "certain" },
+    source: { type: "string", enum: ["word", "model"], default: "model" },
+    start: { type: "integer", minimum: 0, description: "Fresh native Word range start. Supply with end, or omit both and use occurrence." },
+    end: { type: "integer", minimum: 0, description: "Fresh native Word range end. Supply with start." },
+    occurrence: { type: "integer", minimum: 1, maximum: 10000, default: 1, description: "Exact-text occurrence used when start/end are omitted." },
+    matchCase: { type: "boolean", default: true },
+  },
+  required: ["original", "replacement", "category", "reason"],
+  additionalProperties: false,
+};
+
+const equationSelectorProperties = {
+  equation: {
+    type: "integer",
+    minimum: 1,
+    description: "One-based native equation index returned by word_list_equations. Prefer this selector immediately after listing equations.",
+  },
+  page: {
+    type: "integer",
+    minimum: 1,
+    description: "Physical page containing the equation. Combine with containsText or occurrence when the page has multiple equations.",
+  },
+  containsText: {
+    type: "string",
+    minLength: 1,
+    description: "Text expected inside the native equation. Matching ignores whitespace and normalizes mathematical italic/bold Unicode characters.",
+  },
+  characterPosition: {
+    type: "integer",
+    minimum: 0,
+    description: "Current Word character position inside the native equation range.",
+  },
+  occurrence: {
+    type: "integer",
+    minimum: 1,
+    maximum: 10000,
+    description: "One-based occurrence among equations matching page/containsText. Required when those selectors are ambiguous.",
+  },
+  matchCase: { type: "boolean", default: false },
+  expectedStart: {
+    type: "integer",
+    minimum: 0,
+    description: "Optional concurrency guard: require the selected equation to retain the start position returned by the latest list/get call.",
+  },
+};
+
+const equationTargetScope = {
+  type: "string",
+  enum: ["auto", "equation", "paragraph", "numbered-block"],
+  default: "auto",
+  description: "auto removes an entire numbered 1x3 equation table but only the OMath object elsewhere. Use paragraph after word_get_equation confirms that a malformed standalone paragraph also contains stray plain text. numbered-block requires a containing table.",
+};
+
 const tools = [
+  {
+    name: 'word_manage_bridge',
+    description: 'Start, inspect, gracefully stop or restart the local bridge independently of its HTTP port. Ordinary Word tools automatically start it when absent. Stop/restart only on explicit user request; do not stop after each operation. Never closes Word documents.',
+    inputSchema: { type: 'object', properties: { operation: { type: 'string', enum: ['status', 'start', 'stop', 'restart'] } }, required: ['operation'], additionalProperties: false },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+  {
+    name: "word_get_usage",
+    description: "Return Word Live MCP payload statistics for the current server session: exact characters and UTF-8 bytes plus clearly labelled token estimates for tool names, arguments and visible results. This is not the official Codex or account token usage and excludes conversation context, reasoning and ordinary assistant messages.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
   {
     name: "word_live_status",
     description: "Check Word Live Bridge and return the selected open Word document name, path and saved state.",
@@ -137,8 +272,26 @@ const tools = [
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   },
   {
+    name: "word_find_text",
+    description: "Find exact text with Word's native range search and return each occurrence's page, exact Word start/end positions, context and protected-area status. Read-only; use immediately before a precise replacement.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        document: documentSelector,
+        find: { type: "string", minLength: 1 },
+        matchCase: { type: "boolean", default: true },
+        wholeWord: { type: "boolean", default: false },
+        maxMatches: { type: "integer", minimum: 1, maximum: 500, default: 100 },
+        contextCharacters: { type: "integer", minimum: 0, maximum: 250, default: 45 },
+      },
+      required: ["find"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
     name: "word_replace_text",
-    description: "Replace exact text in a selected open Word document, with optional all-occurrences and case matching.",
+    description: "Safely replace exact text using fresh native Word ranges, an atomic undo record and post-write verification. For proofreading, call word_find_text first and pass occurrence, expectedStart and expectedCount from that fresh result.",
     inputSchema: {
       type: "object",
       properties: {
@@ -147,6 +300,10 @@ const tools = [
         replace: { type: "string" },
         all: { type: "boolean", default: true },
         matchCase: { type: "boolean", default: true },
+        wholeWord: { type: "boolean", default: false },
+        occurrence: { type: "integer", minimum: 1, maximum: 10000, description: "One-based occurrence from the latest word_find_text result. When present, only that occurrence is changed." },
+        expectedStart: { type: "integer", minimum: 0, description: "Exact native Word start position returned by word_find_text. Rejects stale or shifted targets before editing." },
+        expectedCount: { type: "integer", minimum: 0, maximum: 10000, description: "Total match count expected from the latest word_find_text result. Rejects a changed document before editing." },
         save: booleanSave,
       },
       required: ["find", "replace"],
@@ -166,6 +323,127 @@ const tools = [
         save: booleanSave,
       },
       required: ["code"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+  },
+  {
+    name: "word_insert_equation",
+    description: "Insert an editable native Microsoft Word equation (Office Math/OMML) from common LaTeX or Word UnicodeMath linear notation. By default, create the academic numbered layout as a borderless 1x3 table: equal narrow side cells, a centred equation in the wide middle cell, and a right-aligned automatic (SEQ EQU) number. Inline math is available only when explicitly requested. LaTeX is converted to UnicodeMath before Word builds the professional equation; unsupported LaTeX commands fail safely instead of being inserted as misleading plain text.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        document: documentSelector,
+        formula: {
+          type: "string",
+          minLength: 1,
+          description: "Equation source, for example \\frac{-b\\pm\\sqrt{b^2-4ac}}{2a} for LaTeX or a/(b+c) for UnicodeMath.",
+        },
+        format: {
+          type: "string",
+          enum: ["latex", "unicode-math", "word-linear"],
+          default: "latex",
+          description: "Input notation. word-linear is an alias for Word's UnicodeMath linear notation.",
+        },
+        layout: {
+          type: "string",
+          enum: ["inline", "numbered", "display"],
+          default: "numbered",
+          description: "Use inline only for mathematics inside a sentence. numbered creates the default borderless 1x3 academic layout with a centred native equation and right-aligned automatic (SEQ EQU) number. display is a compatibility alias for numbered.",
+        },
+        location: {
+          type: "string",
+          enum: ["start", "end", "selection", "position", "before-paragraph", "after-paragraph", "before-text", "after-text"],
+          default: "selection",
+        },
+        paragraph: { type: "integer", minimum: 1, description: "One-based paragraph for before-paragraph or after-paragraph." },
+        characterPosition: { type: "integer", minimum: 0, description: "Word range position returned by word_get_pages for location=position." },
+        anchorText: { type: "string", minLength: 1, description: "Exact anchor text for before-text or after-text." },
+        occurrence: { type: "integer", minimum: 1, maximum: 10000, default: 1 },
+        matchCase: { type: "boolean", default: true },
+        professional: {
+          type: "boolean",
+          default: true,
+          description: "Build the equation into Word's professional two-dimensional layout. Set false to keep a native linear math zone.",
+        },
+        save: booleanSave,
+      },
+      required: ["formula"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+  {
+    name: "word_list_equations",
+    description: "List existing native Microsoft Word OMath equations in document order with one-based equation indexes, physical pages, exact Word ranges, normalized visible text, paragraph context, containing table details and automatic SEQ EQU numbering. Read-only; use immediately before inspecting, replacing or deleting an existing equation.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        document: documentSelector,
+        page: { type: "integer", minimum: 1, description: "Return only equations on this physical page." },
+        maxEquations: { type: "integer", minimum: 1, maximum: 2000, default: 200 },
+      },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "word_get_equation",
+    description: "Inspect one existing native Word OMath equation, including its exact range, page, complete containing paragraph, text before and after the OMath object, and any containing numbered 1x3 table. Use this before choosing paragraph scope for malformed equations with stray plain text.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        document: documentSelector,
+        ...equationSelectorProperties,
+      },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "word_replace_equation",
+    description: "Atomically replace one existing native Word equation—or its confirmed malformed paragraph or numbered table—with a new editable Office Math equation. The default output is the academic borderless 1x3 layout with automatic (SEQ EQU) numbering. The whole operation, including removal, insertion, renumbering and verification, is one Word undo record and rolls back on failure.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        document: documentSelector,
+        ...equationSelectorProperties,
+        targetScope: equationTargetScope,
+        formula: {
+          type: "string",
+          minLength: 1,
+          description: "Replacement equation source, for example E=mc^2.",
+        },
+        format: {
+          type: "string",
+          enum: ["latex", "unicode-math", "word-linear"],
+          default: "latex",
+        },
+        layout: {
+          type: "string",
+          enum: ["inline", "numbered", "display"],
+          default: "numbered",
+          description: "numbered is the default academic 1x3 table; display is its compatibility alias. Use inline only when explicitly requested.",
+        },
+        professional: { type: "boolean", default: true },
+        save: booleanSave,
+      },
+      required: ["formula"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+  },
+  {
+    name: "word_delete_equation",
+    description: "Atomically delete one existing native Word equation, its automatic numbered table, or—only when explicitly selected after inspection—its entire malformed standalone paragraph. Updates remaining SEQ EQU fields, verifies that at least one OMath object was removed and rolls back on failure.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        document: documentSelector,
+        ...equationSelectorProperties,
+        targetScope: equationTargetScope,
+        save: booleanSave,
+      },
       additionalProperties: false,
     },
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
@@ -277,13 +555,26 @@ const tools = [
   },
   {
     name: "word_set_page_layout",
-    description: "Set page size, orientation, margins, gutter and header/footer distances for every section of an open Word document.",
+    description: "Set page size, orientation, margins, gutter and header/footer distances for all or a selected range of Word sections.",
     inputSchema: {
       type: "object",
       properties: {
         document: documentSelector,
-        paperSize: { type: "string", enum: ["a4", "letter", "legal"] },
+        ...sectionRangeProperties,
+        paperSize: { type: "string", enum: ["a3", "a4", "a5", "letter", "legal"] },
         orientation: { type: "string", enum: ["portrait", "landscape"] },
+        pageWidthCm: {
+          type: "number",
+          minimum: 5,
+          maximum: 100,
+          description: "Optional custom physical page width. Setting it changes Word's paper size to custom.",
+        },
+        pageHeightCm: {
+          type: "number",
+          minimum: 5,
+          maximum: 100,
+          description: "Optional custom physical page height. Setting it changes Word's paper size to custom.",
+        },
         topMarginCm: { type: "number", minimum: 0, maximum: 20 },
         bottomMarginCm: { type: "number", minimum: 0, maximum: 20 },
         leftMarginCm: { type: "number", minimum: 0, maximum: 20 },
@@ -300,8 +591,219 @@ const tools = [
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
+    name: "word_list_visuals",
+    description: "List native pictures and editable Office charts in document order with stable one-based visual indexes, physical positions, dimensions, wrapping, alternative text and chart summary.",
+    inputSchema: { type: "object", properties: { document: documentSelector }, additionalProperties: false },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "word_insert_image",
+    description: "Atomically insert and embed a local or public HTTPS raster image. Remote downloads are limited to 25 MB, reject private/local hosts and allow only JPEG, PNG, GIF, BMP or TIFF. Supports academic block placement, sizing, crop, rotation, wrapping, alignment and alternative text.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        document: documentSelector,
+        source: { type: "string", minLength: 1, description: "Absolute/local image path or public HTTPS URL." },
+        ...visualInsertionProperties,
+        ...visualFormattingProperties,
+        academicBlock: { type: "boolean", default: true, description: "Place the image in its own centred paragraph block." },
+        save: booleanSave,
+      },
+      required: ["source"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+  },
+  {
+    name: "word_update_visual",
+    description: "Atomically resize, crop, rotate, align, re-wrap, label or replace an existing picture. Also supports size, wrapping, alignment and alternative-text changes for charts. List visuals immediately before use and pass expectedStart.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        document: documentSelector,
+        visual: { type: "integer", minimum: 1 },
+        expectedStart: { type: "integer", minimum: 0 },
+        source: { type: "string", minLength: 1, description: "Replacement local path or public HTTPS URL; images only." },
+        ...visualFormattingProperties,
+        save: booleanSave,
+      },
+      required: ["visual"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  },
+  {
+    name: "word_delete_visual",
+    description: "Delete one inspected picture or chart using its fresh visual index and optional expected Word range position.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        document: documentSelector,
+        visual: { type: "integer", minimum: 1 },
+        expectedStart: { type: "integer", minimum: 0 },
+        save: booleanSave,
+      },
+      required: ["visual"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+  },
+  {
+    name: "word_insert_chart",
+    description: "Create an editable native Office chart in Word from categories and numeric series. Supports chart type, series colours, title, legend, axis titles, size and academic centred placement.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        document: documentSelector,
+        ...visualInsertionProperties,
+        chartType: { type: "string", enum: ["column", "column-stacked", "bar", "bar-stacked", "line", "line-markers", "pie", "doughnut", "area", "scatter"], default: "column" },
+        categories: { type: "array", minItems: 1, items: { type: "string", minLength: 1 } },
+        series: chartSeries,
+        title: { type: "string" },
+        showLegend: { type: "boolean" },
+        legendPosition: { type: "string", enum: ["bottom", "left", "right", "top"], default: "bottom" },
+        xAxisTitle: { type: "string" },
+        yAxisTitle: { type: "string" },
+        widthCm: { type: "number", minimum: 1, maximum: 100, default: 15 },
+        heightCm: { type: "number", minimum: 1, maximum: 100, default: 9 },
+        save: booleanSave,
+      },
+      required: ["categories", "series"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+  {
+    name: "word_get_chart",
+    description: "Inspect one native Word chart, including type, title, dimensions, categories and every data series. List visuals immediately before use.",
+    inputSchema: {
+      type: "object",
+      properties: { document: documentSelector, visual: { type: "integer", minimum: 1 }, expectedStart: { type: "integer", minimum: 0 } },
+      required: ["visual"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "word_update_chart",
+    description: "Atomically update a native chart's data, series, colours, type, title, legend, axis titles or dimensions. Pass categories and series together when replacing chart data.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        document: documentSelector,
+        visual: { type: "integer", minimum: 1 },
+        expectedStart: { type: "integer", minimum: 0 },
+        chartType: { type: "string", enum: ["column", "column-stacked", "bar", "bar-stacked", "line", "line-markers", "pie", "doughnut", "area", "scatter"] },
+        categories: { type: "array", minItems: 1, items: { type: "string", minLength: 1 } },
+        series: chartSeries,
+        title: { type: "string" },
+        showLegend: { type: "boolean" },
+        legendPosition: { type: "string", enum: ["bottom", "left", "right", "top"] },
+        xAxisTitle: { type: "string" },
+        yAxisTitle: { type: "string" },
+        widthCm: { type: "number", minimum: 1, maximum: 100 },
+        heightCm: { type: "number", minimum: 1, maximum: 100 },
+        save: booleanSave,
+      },
+      required: ["visual"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "word_list_captions",
+    description: "List native automatically numbered Word captions for figures, charts and tables with their labels, numbers, text, Word ranges and physical pages.",
+    inputSchema: { type: "object", properties: { document: documentSelector }, additionalProperties: false },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "word_insert_caption",
+    description: "Atomically add and academically format a native automatically numbered caption above or below a picture, chart or table. Supports chapter numbering, configurable label, source line, font and alignment.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        document: documentSelector,
+        targetType: { type: "string", enum: ["visual", "table"], default: "visual" },
+        target: { type: "integer", minimum: 1 },
+        title: { type: "string", minLength: 1 },
+        label: { type: "string", minLength: 1, description: "Defaults to Rysunek for images, Wykres for charts and Tabela for tables." },
+        position: { type: "string", enum: ["above", "below"] },
+        includeChapterNumber: { type: "boolean", default: false },
+        chapterHeadingLevel: { type: "integer", minimum: 1, maximum: 9, default: 1 },
+        chapterSeparator: { type: "string", enum: ["hyphen", "period", "colon", "em-dash", "en-dash"], default: "period" },
+        fontName: { type: "string", minLength: 1, default: "Times New Roman" },
+        fontSize: { type: "number", minimum: 6, maximum: 24, default: 10 },
+        alignment: { type: "string", enum: ["left", "center", "right"] },
+        sourceText: { type: "string" },
+        sourcePrefix: { type: "string", default: "Źródło: " },
+        save: booleanSave,
+      },
+      required: ["target", "title"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+  {
+    name: "word_list_tables_of_figures",
+    description: "List native automatic lists of figures, charts or tables with labels, ranges, text and physical pages.",
+    inputSchema: { type: "object", properties: { document: documentSelector }, additionalProperties: false },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "word_insert_table_of_figures",
+    description: "Insert and update a native automatic list of captions for one label such as Rysunek, Wykres or Tabela, with page numbers and hyperlinks.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        document: documentSelector,
+        location: { type: "string", enum: ["start", "end", "selection", "position", "before-paragraph", "after-paragraph"], default: "selection" },
+        paragraph: { type: "integer", minimum: 1 },
+        characterPosition: { type: "integer", minimum: 0 },
+        label: { type: "string", minLength: 1, default: "Rysunek" },
+        includeLabel: { type: "boolean", default: true },
+        includePageNumbers: { type: "boolean", default: true },
+        useHyperlinks: { type: "boolean", default: true },
+        save: booleanSave,
+      },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+  {
+    name: "word_update_tables_of_figures",
+    description: "Update all or one native list of figures/charts/tables, including entries and page numbers.",
+    inputSchema: {
+      type: "object",
+      properties: { document: documentSelector, table: { type: "integer", minimum: 1 }, save: booleanSave },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "word_insert_caption_cross_reference",
+    description: "Insert a native updating cross-reference to a numbered caption, optionally as a hyperlink and with the entire caption, label and number, caption text or page number.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        document: documentSelector,
+        location: { type: "string", enum: ["start", "end", "selection", "position", "before-paragraph", "after-paragraph"], default: "selection" },
+        paragraph: { type: "integer", minimum: 1 },
+        characterPosition: { type: "integer", minimum: 0 },
+        label: { type: "string", minLength: 1, default: "Rysunek" },
+        item: { type: "integer", minimum: 1 },
+        kind: { type: "string", enum: ["entire-caption", "label-number", "caption-text", "page-number"], default: "label-number" },
+        hyperlink: { type: "boolean", default: true },
+        includePosition: { type: "boolean", default: false },
+        save: booleanSave,
+      },
+      required: ["item"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+  {
     name: "word_apply_academic_format",
-    description: "Apply a complete Polish thesis-style layout in one operation: A4, academic margins, Times New Roman body text, justified 1.5-spaced paragraphs, first-line indents and automatically detected numbered headings.",
+    description: "Atomically apply a Polish thesis-style layout while excluding native equations and their 1x3 numbering tables from body formatting, verifying their math structure, fonts, cell layout, parentheses and SEQ EQU values afterward. Also formats native footnotes with independently configurable academic defaults.",
     inputSchema: {
       type: "object",
       properties: {
@@ -323,6 +825,27 @@ const tools = [
           type: "boolean",
           default: true,
           description: "Remove old direct formatting, including code fonts and shading, before applying the academic profile.",
+        },
+        formatFootnotes: {
+          type: "boolean",
+          default: true,
+          description: "Format native footnote text as part of the academic profile while preserving equations and direct italic/bold emphasis inside notes.",
+        },
+        footnoteFontName: {
+          type: "string",
+          minLength: 1,
+          description: "Footnote font family. Defaults to bodyFontName, normally Times New Roman.",
+        },
+        footnoteFontSize: {
+          type: "number",
+          minimum: 6,
+          maximum: 18,
+          default: 10,
+        },
+        footnoteLineSpacing: {
+          type: "string",
+          enum: ["single", "1.5", "double"],
+          default: "single",
         },
         save: booleanSave,
       },
@@ -457,6 +980,209 @@ const tools = [
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
+    name: "word_list_comments",
+    description: "List native Word comment threads with authors, text, resolved state, replies, anchor ranges, physical pages and nearby context without changing the document.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        document: documentSelector,
+        includeReplies: { type: "boolean", default: true },
+        contextCharacters: { type: "integer", minimum: 0, maximum: 250, default: 45 },
+        maxComments: { type: "integer", minimum: 1, maximum: 2000, default: 200 },
+      },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "word_get_comment",
+    description: "Inspect one native Word comment or reply with its exact text, author, date, state, anchor range, page and surrounding context.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        document: documentSelector,
+        comment: { type: "integer", minimum: 1, description: "One-based main comment index returned by word_list_comments." },
+        reply: { type: "integer", minimum: 1, description: "Optional one-based reply index inside the selected thread." },
+        contextCharacters: { type: "integer", minimum: 0, maximum: 500, default: 90 },
+      },
+      required: ["comment"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "word_insert_comment",
+    description: "Atomically add a native Word comment to the current selection, an exact text occurrence, an explicit character range, a paragraph or an insertion position.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        document: documentSelector,
+        text: { type: "string", minLength: 1, description: "Comment body." },
+        location: { type: "string", enum: ["selection", "text", "range", "paragraph", "position"], default: "selection" },
+        anchorText: { type: "string", minLength: 1, description: "Exact document text used when location=text." },
+        occurrence: { type: "integer", minimum: 1, maximum: 10000, default: 1 },
+        matchCase: { type: "boolean", default: true },
+        wholeWord: { type: "boolean", default: false },
+        expectedStart: { type: "integer", minimum: 0, description: "Fresh start guard returned by word_find_text." },
+        expectedCount: { type: "integer", minimum: 0, maximum: 10000, description: "Fresh match-count guard returned by word_find_text." },
+        start: { type: "integer", minimum: 0, description: "Start of the Word range when location=range." },
+        end: { type: "integer", minimum: 0, description: "End of the Word range when location=range." },
+        paragraph: { type: "integer", minimum: 1, description: "One-based paragraph when location=paragraph." },
+        characterPosition: { type: "integer", minimum: 0, description: "Collapsed Word position when location=position." },
+        save: booleanSave,
+      },
+      required: ["text"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+  {
+    name: "word_add_comment_reply",
+    description: "Atomically add a native reply to an existing Word comment thread using fresh range, text and reply-count guards.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        document: documentSelector,
+        comment: { type: "integer", minimum: 1 },
+        text: { type: "string", minLength: 1 },
+        expectedStart: { type: "integer", minimum: 0 },
+        expectedText: { type: "string" },
+        expectedReplyCount: { type: "integer", minimum: 0 },
+        save: booleanSave,
+      },
+      required: ["comment", "text"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+  {
+    name: "word_update_comment",
+    description: "Atomically replace the text of a native Word comment or reply, and resolve or reopen a main comment thread. Uses fresh scope and text guards.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        document: documentSelector,
+        comment: { type: "integer", minimum: 1 },
+        reply: { type: "integer", minimum: 1 },
+        text: { type: "string", minLength: 1 },
+        done: { type: "boolean", description: "Resolve or reopen the main comment thread; not valid for an individual reply." },
+        expectedStart: { type: "integer", minimum: 0 },
+        expectedText: { type: "string" },
+        save: booleanSave,
+      },
+      required: ["comment"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "word_delete_comment",
+    description: "Atomically delete one reply or an entire native Word comment thread. Deleting a main comment also deletes all of its replies.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        document: documentSelector,
+        comment: { type: "integer", minimum: 1 },
+        reply: { type: "integer", minimum: 1, description: "Omit to delete the entire thread recursively." },
+        expectedStart: { type: "integer", minimum: 0 },
+        expectedText: { type: "string" },
+        save: booleanSave,
+      },
+      required: ["comment"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+  },
+  {
+    name: "word_get_language_review_guide",
+    description: "Return the short interactive workflow for Word Live language-review mode, including the red-marker approval rule and comment strategy.",
+    inputSchema: { type: "object", properties: { document: documentSelector }, additionalProperties: false },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "word_get_proofing_errors",
+    description: "Read Word's native spelling and grammatical error ranges, pages, contexts and dictionary spelling suggestions without changing the document.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        document: documentSelector,
+        scope: { type: "string", enum: ["document", "selection"], default: "document" },
+        includeSpelling: { type: "boolean", default: true },
+        includeGrammar: { type: "boolean", default: true },
+        maxErrors: { type: "integer", minimum: 1, maximum: 2000, default: 500 },
+        maxSuggestions: { type: "integer", minimum: 0, maximum: 20, default: 5 },
+        contextCharacters: { type: "integer", minimum: 0, maximum: 250, default: 45 },
+      },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "word_create_language_audit",
+    description: "Create a persistent numbered language audit without changing prose: mark every verified issue red, store hidden native anchors and optionally add one comment per issue or per page. Removing the red marker manually means rejection.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        document: documentSelector,
+        scope: { type: "string", enum: ["document", "selection"], default: "document" },
+        issues: { type: "array", minItems: 1, maxItems: 500, items: languageAuditIssue },
+        markerStyle: { type: "string", enum: ["font-red", "highlight-red"], default: "font-red" },
+        commentMode: {
+          type: "string",
+          enum: ["auto", "none", "per-issue", "per-page"],
+          default: "auto",
+          description: "auto uses one comment per issue up to 12 issues, otherwise one grouped comment per page.",
+        },
+        save: booleanSave,
+      },
+      required: ["issues"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+  {
+    name: "word_list_language_audits",
+    description: "Read persistent language audits and classify every proposal as pending, declined because its red marker was removed, or stale because its anchored text changed.",
+    inputSchema: {
+      type: "object",
+      properties: { document: documentSelector, auditId: { type: "string", minLength: 1 } },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "word_apply_language_fixes",
+    description: "Apply selected or all still-red proposals from a persistent audit in one Word undo record. By default it records the textual corrections with Track Changes and finalizes manually unmarked proposals as rejected.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        document: documentSelector,
+        auditId: { type: "string", minLength: 1, description: "Optional when the document has exactly one active audit." },
+        issues: { type: "array", minItems: 1, maxItems: 500, uniqueItems: true, items: { type: "integer", minimum: 1, maximum: 500 } },
+        trackChanges: { type: "boolean", default: true },
+        leaveTrackChangesEnabled: { type: "boolean", default: false, description: "Leave Word's Track Changes enabled after the batch instead of restoring its prior state." },
+        finalizeDeclined: { type: "boolean", default: true, description: "Remove audit metadata for proposals whose red marker the user manually removed." },
+        save: booleanSave,
+      },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+  {
+    name: "word_clear_language_audit",
+    description: "Cancel a persistent language audit without changing prose: restore Word Live red markers to their original colour and remove audit comments, bookmarks and metadata.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        document: documentSelector,
+        auditId: { type: "string", minLength: 1, description: "Optional when the document has exactly one active audit." },
+        save: booleanSave,
+      },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+  {
     name: "word_list_footnotes",
     description: "List native Word footnotes with their page, reference position, note text and nearby document context.",
     inputSchema: {
@@ -527,6 +1253,91 @@ const tools = [
       additionalProperties: false,
     },
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "word_get_page_layout",
+    description: "Read page setup for each selected Word section, including physical page range, paper size, orientation, dimensions, margins, header/footer distances and text-column widths and spacing.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        document: documentSelector,
+        ...sectionRangeProperties,
+      },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "word_fix_polish_line_end_orphans",
+    description: "Repair standalone Polish one-letter words that Word's paginated layout actually places at visual line endings. Preserves the ordinary justifiable U+0020 space, adds an invisible U+FEFF line-break guard, repaginates after every pass, performs a final layout audit, and rolls back the whole operation if verification fails. Does not use U+00A0.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        document: documentSelector,
+        includeFootnotesEndnotes: {
+          type: "boolean",
+          default: false,
+          description: "Also repair actual one-letter line-end orphans in footnotes and endnotes. Disabled by default for conservative editing.",
+        },
+        includeHeadersFooters: {
+          type: "boolean",
+          default: false,
+          description: "Also repair actual one-letter line-end orphans in headers and footers. Disabled by default for conservative editing.",
+        },
+        maxPasses: {
+          type: "integer",
+          minimum: 1,
+          maximum: 12,
+          default: 8,
+          description: "Maximum layout-aware repair and repagination passes before automatic rollback.",
+        },
+        updateTablesOfContents: {
+          type: "boolean",
+          default: true,
+          description: "Update all automatic tables of contents before the final layout audit.",
+        },
+        maxExamples: { type: "integer", minimum: 0, maximum: 500, default: 50 },
+        save: booleanSave,
+      },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "word_set_columns",
+    description: "Atomically set and verify text columns in all or selected Word sections. Supports equal-width columns or explicit widths, spacing and an optional separator line. Use section breaks to limit columns to part of a document.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        document: documentSelector,
+        ...sectionRangeProperties,
+        columnCount: { type: "integer", minimum: 1, maximum: 12 },
+        spacingCm: {
+          type: "number",
+          minimum: 0,
+          maximum: 10,
+          default: 1.25,
+          description: "Gap between adjacent columns. Defaults to 1.25 cm for multi-column layouts.",
+        },
+        equalWidth: {
+          type: "boolean",
+          default: true,
+          description: "Use equally wide columns. Set false only together with widthsCm.",
+        },
+        widthsCm: {
+          type: "array",
+          minItems: 1,
+          maxItems: 12,
+          items: { type: "number", minimum: 0.1, maximum: 50 },
+          description: "Optional width of every column in centimetres. Its length must equal columnCount and it implies unequal widths.",
+        },
+        lineBetween: { type: "boolean", default: false },
+        save: booleanSave,
+      },
+      required: ["columnCount"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
     name: "word_list_tables",
@@ -673,20 +1484,43 @@ const tools = [
 ];
 
 const toolActions = {
+  word_manage_bridge: "manage_bridge",
+  word_get_usage: "get_usage",
   word_live_status: "status",
   word_list_documents: "list_documents",
   word_get_text: "get_text",
   word_replace_document: "replace_document",
   word_replace_selection: "replace_selection",
   word_insert_text: "insert_text",
+  word_find_text: "find_text",
   word_replace_text: "replace_text",
   word_insert_python_code: "insert_python_code",
+  word_insert_equation: "insert_equation",
+  word_list_equations: "list_equations",
+  word_get_equation: "get_equation",
+  word_replace_equation: "replace_equation",
+  word_delete_equation: "delete_equation",
   word_get_formatting: "get_formatting",
+  word_get_page_layout: "get_page_layout",
   word_clear_formatting: "clear_formatting",
   word_format_text: "format_text",
   word_format_paragraphs: "format_paragraphs",
   word_apply_style: "apply_style",
   word_set_page_layout: "set_page_layout",
+  word_set_columns: "set_columns",
+  word_list_visuals: "list_visuals",
+  word_insert_image: "insert_image",
+  word_update_visual: "update_visual",
+  word_delete_visual: "delete_visual",
+  word_insert_chart: "insert_chart",
+  word_get_chart: "get_chart",
+  word_update_chart: "update_chart",
+  word_list_captions: "list_captions",
+  word_insert_caption: "insert_caption",
+  word_list_tables_of_figures: "list_tables_of_figures",
+  word_insert_table_of_figures: "insert_table_of_figures",
+  word_update_tables_of_figures: "update_tables_of_figures",
+  word_insert_caption_cross_reference: "insert_caption_cross_reference",
   word_apply_academic_format: "apply_academic_format",
   word_get_pages: "get_pages",
   word_insert_break: "insert_break",
@@ -694,10 +1528,23 @@ const toolActions = {
   word_insert_table_of_contents: "insert_table_of_contents",
   word_update_tables_of_contents: "update_tables_of_contents",
   word_set_page_numbers: "set_page_numbers",
+  word_list_comments: "list_comments",
+  word_get_comment: "get_comment",
+  word_insert_comment: "insert_comment",
+  word_add_comment_reply: "add_comment_reply",
+  word_update_comment: "update_comment",
+  word_delete_comment: "delete_comment",
+  word_get_language_review_guide: "get_language_review_guide",
+  word_get_proofing_errors: "get_proofing_errors",
+  word_create_language_audit: "create_language_audit",
+  word_list_language_audits: "list_language_audits",
+  word_apply_language_fixes: "apply_language_fixes",
+  word_clear_language_audit: "clear_language_audit",
   word_list_footnotes: "list_footnotes",
   word_insert_footnote: "insert_footnote",
   word_audit_polish_nonbreaking_spaces: "audit_polish_nonbreaking_spaces",
   word_audit_polish_line_end_orphans: "audit_polish_line_end_orphans",
+  word_fix_polish_line_end_orphans: "fix_polish_line_end_orphans",
   word_list_tables: "list_tables",
   word_get_table: "get_table",
   word_insert_table: "insert_table",
@@ -707,6 +1554,139 @@ const toolActions = {
   word_format_table: "format_table",
   word_save: "save",
 };
+
+const usageState = {
+  startedAt: new Date().toISOString(),
+  calls: 0,
+  successfulCalls: 0,
+  failedCalls: 0,
+  inputCharacters: 0,
+  outputCharacters: 0,
+  inputBytes: 0,
+  outputBytes: 0,
+  estimatedInputTokens: 0,
+  estimatedOutputTokens: 0,
+  byTool: new Map(),
+};
+
+function measurePayload(text) {
+  const value = String(text ?? "");
+  const characters = [...value].length;
+  const bytes = Buffer.byteLength(value, "utf8");
+  return {
+    characters,
+    bytes,
+    estimatedTokens: characters === 0 ? 0 : Math.ceil(characters / 4),
+  };
+}
+
+function recordUsage(tool, inputText, outputText, succeeded) {
+  const input = measurePayload(inputText);
+  const output = measurePayload(outputText);
+  const current = usageState.byTool.get(tool) ?? {
+    tool,
+    calls: 0,
+    successfulCalls: 0,
+    failedCalls: 0,
+    inputCharacters: 0,
+    outputCharacters: 0,
+    inputBytes: 0,
+    outputBytes: 0,
+    estimatedInputTokens: 0,
+    estimatedOutputTokens: 0,
+  };
+
+  usageState.calls += 1;
+  usageState.successfulCalls += succeeded ? 1 : 0;
+  usageState.failedCalls += succeeded ? 0 : 1;
+  usageState.inputCharacters += input.characters;
+  usageState.outputCharacters += output.characters;
+  usageState.inputBytes += input.bytes;
+  usageState.outputBytes += output.bytes;
+  usageState.estimatedInputTokens += input.estimatedTokens;
+  usageState.estimatedOutputTokens += output.estimatedTokens;
+
+  current.calls += 1;
+  current.successfulCalls += succeeded ? 1 : 0;
+  current.failedCalls += succeeded ? 0 : 1;
+  current.inputCharacters += input.characters;
+  current.outputCharacters += output.characters;
+  current.inputBytes += input.bytes;
+  current.outputBytes += output.bytes;
+  current.estimatedInputTokens += input.estimatedTokens;
+  current.estimatedOutputTokens += output.estimatedTokens;
+  usageState.byTool.set(tool, current);
+
+  return {
+    scope: "current-tool-call",
+    tool,
+    succeeded,
+    input,
+    output,
+    estimatedTotalTokens: input.estimatedTokens + output.estimatedTokens,
+    sessionEstimatedTotalTokens:
+      usageState.estimatedInputTokens + usageState.estimatedOutputTokens,
+    estimateMethod: "ceil(Unicode code points / 4)",
+    coverage: "Word Live tool name, arguments and visible result only",
+    officialCodexUsage: false,
+  };
+}
+
+function getUsageReport() {
+  const toolCatalog = measurePayload(JSON.stringify(tools));
+  return {
+    scope: "current-word-live-mcp-process",
+    startedAt: usageState.startedAt,
+    capturedAt: new Date().toISOString(),
+    calls: usageState.calls,
+    successfulCalls: usageState.successfulCalls,
+    failedCalls: usageState.failedCalls,
+    input: {
+      characters: usageState.inputCharacters,
+      bytes: usageState.inputBytes,
+      estimatedTokens: usageState.estimatedInputTokens,
+    },
+    output: {
+      characters: usageState.outputCharacters,
+      bytes: usageState.outputBytes,
+      estimatedTokens: usageState.estimatedOutputTokens,
+    },
+    estimatedTotalTokens:
+      usageState.estimatedInputTokens + usageState.estimatedOutputTokens,
+    byTool: [...usageState.byTool.values()]
+      .map((entry) => ({
+        ...entry,
+        estimatedTotalTokens: entry.estimatedInputTokens + entry.estimatedOutputTokens,
+      }))
+      .sort((left, right) => right.estimatedTotalTokens - left.estimatedTotalTokens),
+    potentialToolCatalogContext: {
+      ...toolCatalog,
+      note: "Host może buforować lub selektywnie udostępniać katalog narzędzi; tej wartości nie dodano do sumy sesji.",
+    },
+    estimateMethod: "ceil(Unicode code points / 4) for each measured payload",
+    measured: ["tool name", "tool arguments", "visible Word Live result or error"],
+    excluded: [
+      "conversation context",
+      "system and developer instructions",
+      "model reasoning",
+      "ordinary assistant messages",
+      "host-side caching and tokenization",
+    ],
+    officialCodexUsage: false,
+    note: "To lokalny szacunek ruchu Word Live, nie rozliczenie tokenów konta OpenAI.",
+    excludesThisUsageQuery: true,
+  };
+}
+
+function resultWithUsage(value, usage) {
+  const result = resultText(value);
+  result.content.push({
+    type: "text",
+    text: `Word Live — szacunek danych tego wywołania: ${usage.input.estimatedTokens} tokenów wejścia + ${usage.output.estimatedTokens} wyjścia = ${usage.estimatedTotalTokens}; suma sesji: ${usage.sessionEstimatedTotalTokens}. Nie jest to oficjalne zużycie tokenów Codex.`,
+  });
+  result._meta = { "wordLive/usage": usage };
+  return result;
+}
 
 function readToken() {
   try {
@@ -718,7 +1698,8 @@ function readToken() {
   }
 }
 
-function callBridge(action, args = {}) {
+async function callBridge(action, args = {}) {
+  await manageBridge('start', DATA_DIRECTORY);
   const token = readToken();
   const body = Buffer.from(JSON.stringify({ action, args }), "utf8");
 
@@ -796,7 +1777,7 @@ async function handle(message) {
           protocolVersion: supported.has(requested) ? requested : "2025-06-18",
           capabilities: { tools: { listChanged: false } },
           serverInfo: { name: "word-live", version: "0.1.0" },
-          instructions: "Prefer Word Live over mouse automation for open Microsoft Word documents. List open documents and pass the document name when the user names a file or requests edits across multiple files. Use page-aware inspection after layout changes and update native tables of contents after headings or pagination change. Use the general Polish typography audit for all rule candidates, but use the layout-aware line-end audit when the user asks which one-letter orphans actually end visual lines. Both audits are read-only; never attempt automatic correction.",
+          instructions: "Prefer Word Live over mouse automation for open Microsoft Word documents. List open documents and pass the document name when the user names a file or requests edits across multiple files. Every Word Live result includes a clearly labelled local token estimate for visible tool traffic; use word_get_usage for the cumulative per-tool report and never describe it as official Codex/OpenAI usage. For language-review mode, first return and show word_get_language_review_guide, combine word_get_proofing_errors with model analysis, then create one persistent numbered audit. Red Word Live markers mean approval and manual colour removal means rejection; never reapply a removed marker. Use per-item comments for subjective or consequential issues and per-page comments for numerous mechanical findings. Before applying, list the audit; word_apply_language_fixes changes only selected still-red proposals, uses Track Changes by default and groups the batch into one Undo record. For isolated proofreading corrections outside this workflow, call word_find_text immediately before each word_replace_text mutation and pass fresh occurrence, expectedStart and expectedCount guards. For review work, list native comments immediately before replying, editing, resolving or deleting; pass fresh comment/reply selectors plus expectedStart, expectedText and expectedReplyCount guards. Word supplies authorship metadata for new comments and replies. List visuals immediately before changing pictures or charts and pass the fresh visual index and expectedStart. Insert local or public HTTPS pictures with word_insert_image; remote images are embedded and must pass the bridge's public-host, media-type, redirect and size checks. Use word_insert_chart for editable native Office charts and word_get_chart before changing existing chart data. Create native captions with word_insert_caption, automatic lists with word_insert_table_of_figures and updating references with word_insert_caption_cross_reference; never type academic figure numbers manually. Use word_apply_academic_format for thesis-wide formatting: it protects pictures, charts, caption paragraphs, native equations and complete 1x3 equation blocks, verifies equation structures and formats footnotes separately. Insert formulas with word_insert_equation so they remain editable Office Math objects and inspect existing equations before replacing or deleting them. Use page-aware inspection after layout changes and update tables of contents and tables of figures after headings, captions or pagination change. Typography audits are read-only; use only the dedicated verified repair when the user explicitly asks to fix actual line-end orphans.",
         };
         break;
       }
@@ -811,13 +1792,31 @@ async function handle(message) {
         const action = toolActions[name];
         if (!action) throw Object.assign(new Error(`Nieznane narzędzie: ${name}`), { code: -32602 });
         const args = message.params?.arguments ?? {};
+        if (name === "word_get_usage") {
+          result = resultText(getUsageReport());
+          break;
+        }
+        const inputText = JSON.stringify({ tool: name, arguments: args });
         try {
-          const bridgeResult = await callBridge(action, args);
-          result = resultText(bridgeResult);
+          const bridgeResult = name === 'word_manage_bridge'
+            ? await manageBridge(args.operation, DATA_DIRECTORY)
+            : await callBridge(action, args);
+          const outputText = JSON.stringify(bridgeResult, null, 2);
+          const usage = recordUsage(name, inputText, outputText, true);
+          result = resultWithUsage(bridgeResult, usage);
         } catch (error) {
+          const errorText = error instanceof Error ? error.message : String(error);
+          const usage = recordUsage(name, inputText, errorText, false);
           result = {
-            content: [{ type: "text", text: error instanceof Error ? error.message : String(error) }],
+            content: [
+              { type: "text", text: errorText },
+              {
+                type: "text",
+                text: `Word Live — szacunek danych tego wywołania: ${usage.input.estimatedTokens} tokenów wejścia + ${usage.output.estimatedTokens} wyjścia = ${usage.estimatedTotalTokens}; suma sesji: ${usage.sessionEstimatedTotalTokens}. Nie jest to oficjalne zużycie tokenów Codex.`,
+              },
+            ],
             isError: true,
+            _meta: { "wordLive/usage": usage },
           };
         }
         break;
@@ -839,7 +1838,18 @@ async function handle(message) {
 }
 
 if (process.argv.includes("--self-test")) {
-  process.stdout.write(`${JSON.stringify({ ok: true, tools: tools.map((tool) => tool.name), tokenFile: TOKEN_FILE }, null, 2)}\n`);
+  const sampleUsage = recordUsage(
+    "word_live_status",
+    JSON.stringify({ tool: "word_live_status", arguments: {} }),
+    JSON.stringify({ document: "Test.docx", saved: true }, null, 2),
+    true,
+  );
+  const usageReport = getUsageReport();
+  const usageTelemetry = sampleUsage.estimatedTotalTokens > 0 &&
+    usageReport.calls === 1 &&
+    usageReport.officialCodexUsage === false &&
+    usageReport.byTool[0]?.tool === "word_live_status";
+  process.stdout.write(`${JSON.stringify({ ok: true, tools: tools.map((tool) => tool.name), usageTelemetry, tokenFile: TOKEN_FILE }, null, 2)}\n`);
   process.exit(0);
 }
 
