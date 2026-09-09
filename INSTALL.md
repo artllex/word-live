@@ -89,3 +89,17 @@ Przed pierwszą zmianą Codex sprawdza nazwę aktywnego dokumentu. Pełne zastą
 - Ponowne uruchomienie mostu prosi poprzednią instancję o zakończenie, czeka na dokończenie bieżącej operacji i uruchamia wybraną wersję. Po 45 sekundach oczekiwania zgłasza błąd bez wymuszania zakończenia procesu. Starszą wersję bez obsługi restartu należy jednorazowo zakończyć z jej ikony w zasobniku.
 
 Odinstalowanie mostu: uruchom `plugins\word-live\scripts\uninstall-bridge.ps1`. Token zostaje zachowany; dodanie parametru `-PurgeToken` usuwa także token.
+# Installation from the local plugin
+
+Once the plugin is installed, ask it to configure Word Live. The local MCP
+tool `word_manage_bridge` supports `diagnose` without the bridge running.
+After explicit consent, `install` with `consent: true` installs the packaged
+bridge in `%LOCALAPPDATA%\WordLive\app`. No separate download or PowerShell
+installer is needed for a fresh installation.
+
+Setup does not install Microsoft Word or .NET and does not require them to
+copy the bridge. Diagnostics distinguish installation from readiness for
+live editing. The current bridge requires .NET 6 Desktop Runtime x64 and
+desktop Word. No startup entry or shortcut is created by this setup path.
+Use the existing installer below to update a different or incomplete version.
+Never bypass antivirus alerts.

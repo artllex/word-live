@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
 import { manageBridge } from './lifecycle.mjs';
+import { wordAvailability } from './setup.mjs';
 
 const BRIDGE_HOST = "127.0.0.1";
 const BRIDGE_PORT = 8766;
@@ -185,8 +186,8 @@ const equationTargetScope = {
 const tools = [
   {
     name: 'word_manage_bridge',
-    description: 'Start, inspect, gracefully stop or restart the local bridge independently of its HTTP port. Ordinary Word tools automatically start it when absent. Stop/restart only on explicit user request; do not stop after each operation. Never closes Word documents.',
-    inputSchema: { type: 'object', properties: { operation: { type: 'string', enum: ['status', 'start', 'stop', 'restart'] } }, required: ['operation'], additionalProperties: false },
+    description: 'Diagnose dependencies or install the bundled Windows bridge without its HTTP port. Before install, explain the per-user file installation and obtain explicit user consent, then set consent=true. Does not install Word or .NET, download files, add autorun or overwrite older installations. Also supports status/start/stop/restart. Stop/restart only on explicit user request; never closes Word.',
+    inputSchema: { type: 'object', properties: { operation: { type: 'string', enum: ['diagnose', 'install', 'status', 'start', 'stop', 'restart'] }, consent: { type: 'boolean', description: 'True only after the user explicitly approves installing the bundled bridge in their local profile.' } }, required: ['operation'], additionalProperties: false },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   },
   {
@@ -1699,6 +1700,7 @@ function readToken() {
 }
 
 async function callBridge(action, args = {}) {
+  if (await wordAvailability() === 'not_installed') throw new Error('Microsoft Word nie jest zainstalowany. Wtyczka może pozostać zainstalowana, ale edycja na żywo wymaga desktopowego Worda. Użyj word_manage_bridge diagnose.');
   await manageBridge('start', DATA_DIRECTORY);
   const token = readToken();
   const body = Buffer.from(JSON.stringify({ action, args }), "utf8");
@@ -1799,7 +1801,7 @@ async function handle(message) {
         const inputText = JSON.stringify({ tool: name, arguments: args });
         try {
           const bridgeResult = name === 'word_manage_bridge'
-            ? await manageBridge(args.operation, DATA_DIRECTORY)
+            ? await manageBridge(args.operation, DATA_DIRECTORY, args.consent)
             : await callBridge(action, args);
           const outputText = JSON.stringify(bridgeResult, null, 2);
           const usage = recordUsage(name, inputText, outputText, true);

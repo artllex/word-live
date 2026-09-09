@@ -69,6 +69,10 @@ try {
         & $node --check $serverPath
     }
 
+    Complete-Test 'instalacja mostu przy pierwszym użyciu' {
+        & $node (Join-Path $qaRoot 'Test-BridgeSetup.mjs')
+    }
+
     Complete-Test 'kontrakt MCP i kompletność mapowania 69 narzędzi' {
         & $node $contractTest
     }

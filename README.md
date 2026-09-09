@@ -1,5 +1,13 @@
 # Word Live
 
+First-use installation is available through `word_manage_bridge`: call
+`diagnose`, obtain explicit user consent, then call `install` with
+`consent: true`. This copies the packaged bridge into the user profile without
+PowerShell, downloads, autorun or administrator rights. It works without the
+bridge port and can install even when Word or .NET is absent; diagnostics
+report the missing prerequisites. It does not overwrite existing different
+versions. This is local first-use setup, not a Marketplace install hook.
+
 > Development release candidate. Not yet approved for the public OpenAI
 > directory. Requires both the local plugin and the installed Windows bridge.
 > See [release status](RELEASE.md), [distribution plan](MARKETPLACE.md),

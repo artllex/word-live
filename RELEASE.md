@@ -1,10 +1,18 @@
-# Word Live 0.1.0 — draft release
+# Word Live 0.1.0 — first-use setup pre-release
 
 This is a development release candidate, not a signed or certified public
-release. The release remains a GitHub draft until the public-release checklist
-is completed or the project owner explicitly accepts documented exceptions.
+release. This pre-release is for testing in the existing private repository.
+General-public distribution remains gated by the public-release checklist.
 
 ## Included
+
+- First-use installation from the plugin through `word_manage_bridge install`
+  with explicit `consent: true`, independent of the bridge HTTP port.
+- Local dependency diagnostics: missing Word or .NET does not prevent copying
+  the bridge, but live editing still requires both.
+- Verified staged copying, installation locking, token preservation and
+  refusal to overwrite a different existing bridge.
+- Fresh-install and missing-dependency regression coverage.
 
 - Local MCP plugin and skill instructions for Windows desktop Word.
 - 69 MCP tools, including document editing, native equations and numbering,
@@ -17,6 +25,9 @@ is completed or the project owner explicitly accepts documented exceptions.
 
 Extract the complete Windows archive and follow INSTALL.md. The included
 "Install Word Live.cmd" is a script-based installer, not a signed EXE/MSI.
+For a fresh installation after adding the local plugin, ask Word Live to
+diagnose and install its bundled bridge. This path does not invoke PowerShell,
+download dependencies or require administrator rights.
 Keep the extracted repository available for local marketplace registration.
 Requires Windows x64, classic desktop Microsoft Word, .NET 6 Desktop Runtime
 x64 and a compatible local Codex environment with Node.js. Word web/mobile
@@ -34,4 +45,4 @@ and macOS are not supported by this bridge. Do not expose port 8766 publicly.
   does not make the plugin available to everyone.
 
 See qa/PUBLIC-RELEASE-CHECKLIST.md for the complete acceptance gates.
-No exceptions are assumed accepted by this draft.
+No exceptions for general-public distribution are assumed accepted.

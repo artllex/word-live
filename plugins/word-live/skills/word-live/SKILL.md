@@ -9,6 +9,8 @@ Use the `word_live` MCP tools for open Microsoft Word documents. The bridge edit
 
 ## Workflow
 
+First-use setup: use `word_manage_bridge` with `diagnose` to check the local bridge, .NET and Word without requiring the HTTP port. If the bridge is absent, explain that setup copies the bundled files into the user's local WordLive/app directory, without downloads, autorun or administrator rights. Ask for explicit installation consent, then call `install` with `consent: true`. Never infer consent from an ordinary document-edit request. Setup can finish without Word or .NET; explain missing prerequisites and do not claim live editing is ready. A different or incomplete existing installation requires the separate update installer and is never overwritten by first-use setup.
+
 The MCP server automatically starts the locally installed bridge when its port refuses connections. This works without the bridge HTTP port. Use `word_manage_bridge` with `status`, `start`, `stop`, or `restart` for explicit lifecycle requests. Stop and restart only when the user asks; keep the bridge running between document operations. Lifecycle control never closes Word. A busy, unresponsive, or occupied port must not trigger a forced restart or replay of document mutations.
 
 1. If the user names a document or mentions multiple open documents, call `word_list_documents` once, match the requested names, and pass `document` explicitly on every subsequent call. A unique filename stem such as `Flashcards` may match `Flashcards.docx`.

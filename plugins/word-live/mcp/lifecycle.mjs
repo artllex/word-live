@@ -3,6 +3,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
+import { installBridge, inspectSetup, dotnetPath } from './setup.mjs';
 
 const run = promisify(execFile);
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -27,14 +28,20 @@ export function health() {
   });
 }
 
-export function manageBridge(operation, dataDirectory) {
+export function manageBridge(operation, dataDirectory, consent = false) {
   const work = async () => {
+    if (operation === 'diagnose') return inspectSetup(dataDirectory);
+    if (operation === 'install') {
+      const installation = await installBridge(dataDirectory, consent);
+      return { ...await inspectSetup(dataDirectory), ...installation };
+    }
     if (!['status', 'start', 'stop', 'restart'].includes(operation)) throw new Error('Nieprawidłowa operacja mostu.');
     if (operation === 'status') return { running: await health() };
     const dll = path.join(dataDirectory, 'app', 'WordLiveBridge.dll');
-    const dotnet = path.join(process.env.ProgramW6432 || process.env.ProgramFiles || 'C:\\Program Files', 'dotnet', 'dotnet.exe');
+    const dotnet = dotnetPath();
     const requireInstallation = () => {
-      if (!fs.existsSync(dll) || !fs.existsSync(dotnet)) throw new Error('Brak lokalnej instalacji mostu lub .NET. Uruchom instalator Word Live.');
+      if (!fs.existsSync(dll)) throw new Error('Brak mostu. Użyj word_manage_bridge diagnose, zapytaj o zgodę i wywołaj install z consent=true.');
+      if (!fs.existsSync(dotnet)) throw new Error('Brak .NET. Użyj word_manage_bridge diagnose, aby sprawdzić wymagania.');
     };
     if (operation === 'stop' || operation === 'restart') {
       requireInstallation();

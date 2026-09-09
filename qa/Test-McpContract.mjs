@@ -72,6 +72,7 @@ const responses = await runServer([
   { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} },
   { jsonrpc: "2.0", id: 3, method: "unknown/method", params: {} },
   { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "word_get_usage", arguments: {} } },
+  { jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "word_manage_bridge", arguments: { operation: "install", consent: false } } },
 ]);
 
 const initialized = responses.find((response) => response.id === 1)?.result;
@@ -89,6 +90,13 @@ assert.equal(usage?.excludesThisUsageQuery, true);
 assert.match(usage?.note ?? "", /nie rozliczenie tokenów konta OpenAI/u);
 
 const tools = listed?.tools ?? [];
+const deniedInstall = responses.find(response => response.id === 5)?.result;
+assert.equal(deniedInstall?.isError, true);
+assert.match(JSON.stringify(deniedInstall), /consent=true/);
+const setupTool = tools.find(tool => tool.name === 'word_manage_bridge');
+assert.ok(setupTool.inputSchema.properties.operation.enum.includes('install'));
+assert.ok(setupTool.inputSchema.properties.operation.enum.includes('diagnose'));
+assert.equal(setupTool.inputSchema.properties.consent.type, 'boolean');
 assert.equal(tools.length, expectedTools.length, "Unexpected tool count");
 assert.deepEqual([...tools.map((tool) => tool.name)].sort(), [...expectedTools].sort());
 assert.equal(new Set(tools.map((tool) => tool.name)).size, tools.length, "Tool names must be unique");
