@@ -457,6 +457,9 @@ internal sealed partial class WordController
         var configuredSections = 0;
         try
         {
+            // Field/TOC updates can leave Word's header/footer model briefly
+            // unavailable even though the Section objects are already visible.
+            WordPerformance.Repaginate(document);
             sectionsObject = document.Sections;
             dynamic sections = sectionsObject;
             for (var index = 1; index <= sectionCount; index++)
@@ -844,13 +847,17 @@ internal sealed partial class WordController
         object? evenPageObject = null;
         object? pageNumbersObject = null;
         object? evenPageNumbersObject = null;
+        var operation = "read page setup";
         try
         {
             pageSetupObject = section.PageSetup;
             dynamic pageSetup = pageSetupObject;
+            operation = "set DifferentFirstPageHeaderFooter";
             pageSetup.DifferentFirstPageHeaderFooter = skipFirstPage ? -1 : 0;
+            operation = "read OddAndEvenPagesHeaderFooter";
             var oddAndEvenPages = Convert.ToBoolean(pageSetup.OddAndEvenPagesHeaderFooter);
 
+            operation = "read header/footer variants";
             headersFootersObject = location == "header" ? section.Headers : section.Footers;
             dynamic headersFooters = headersFootersObject;
             primaryObject = headersFooters.Item(WdHeaderFooterPrimary);
@@ -859,13 +866,32 @@ internal sealed partial class WordController
             dynamic primary = primaryObject;
             dynamic firstPage = firstPageObject;
             dynamic evenPage = evenPageObject;
+            operation = "unlink primary header/footer";
             EnsureIndependentHeaderFooter(primary, hasPreviousSection);
-            EnsureIndependentHeaderFooter(firstPage, hasPreviousSection);
-            EnsureIndependentHeaderFooter(evenPage, hasPreviousSection);
+            if (skipFirstPage)
+            {
+                operation = "unlink first-page header/footer";
+                EnsureIndependentHeaderFooter(firstPage, hasPreviousSection);
+            }
+            if (oddAndEvenPages)
+            {
+                operation = "unlink even-page header/footer";
+                EnsureIndependentHeaderFooter(evenPage, hasPreviousSection);
+            }
+            operation = "clear primary page numbers";
             ClearPageNumbers(primary);
-            ClearPageNumbers(firstPage);
-            ClearPageNumbers(evenPage);
+            if (skipFirstPage)
+            {
+                operation = "clear first-page page numbers";
+                ClearPageNumbers(firstPage);
+            }
+            if (oddAndEvenPages)
+            {
+                operation = "clear even-page page numbers";
+                ClearPageNumbers(evenPage);
+            }
 
+            operation = "configure primary page numbers";
             pageNumbersObject = primary.PageNumbers;
             dynamic pageNumbers = pageNumbersObject;
             pageNumbers.RestartNumberingAtSection = restart;
@@ -876,6 +902,7 @@ internal sealed partial class WordController
 
             if (oddAndEvenPages)
             {
+                operation = "configure even-page page numbers";
                 evenPageNumbersObject = evenPage.PageNumbers;
                 dynamic evenPageNumbers = evenPageNumbersObject;
                 evenPageNumbers.RestartNumberingAtSection = restart;
@@ -884,6 +911,11 @@ internal sealed partial class WordController
                 evenPageNumbers.RestartNumberingAtSection = restart;
                 evenPageNumbers.StartingNumber = restart && skipFirstPage ? Math.Max(0, startAt - 1) : startAt;
             }
+        }
+        catch (COMException error)
+        {
+            throw new InvalidOperationException(
+                $"Word odrzucił krok numeracji: {operation} (HRESULT 0x{error.HResult:X8}).", error);
         }
         finally
         {
@@ -978,7 +1010,7 @@ internal sealed partial class WordController
                 try
                 {
                     headerFooterObject = headersFooters.Item(index);
-                    ((dynamic)headerFooterObject).LinkToPrevious = -1;
+                    SetHeaderFooterLinkVerified((dynamic)headerFooterObject, linked: true);
                 }
                 finally
                 {
@@ -997,12 +1029,37 @@ internal sealed partial class WordController
     {
         if (!hasPreviousSection) return;
 
-        headerFooter.LinkToPrevious = 0;
-        if (Convert.ToBoolean(headerFooter.LinkToPrevious))
+        SetHeaderFooterLinkVerified(headerFooter, linked: false);
+    }
+
+    private static void SetHeaderFooterLinkVerified(dynamic headerFooter, bool linked)
+    {
+        var requested = linked ? -1 : 0;
+        for (var attempt = 0; attempt < 3; attempt++)
         {
-            throw new InvalidOperationException(
-                "Word nie odłączył nagłówka lub stopki od poprzedniej sekcji.");
+            try
+            {
+                headerFooter.LinkToPrevious = requested;
+                if (Convert.ToBoolean(headerFooter.LinkToPrevious) == linked) return;
+            }
+            catch (COMException) when (attempt < 2)
+            {
+                // This property assignment is idempotent. Retry only after
+                // verifying that Word did not apply it before reporting 4605;
+                // never replay the enclosing page-number command.
+                try
+                {
+                    if (Convert.ToBoolean(headerFooter.LinkToPrevious) == linked) return;
+                }
+                catch (COMException) { }
+            }
+
+            if (attempt < 2) Thread.Sleep(75 * (attempt + 1));
         }
+
+        throw new InvalidOperationException(linked
+            ? "Word nie połączył nagłówka lub stopki z poprzednią sekcją."
+            : "Word nie odłączył nagłówka lub stopki od poprzedniej sekcji.");
     }
 
     private static PageNumberVerification VerifyPageNumberConfiguration(

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.0+codex.20260910013704 — stable section page numbering
+
+- Stabilized Word's header/footer model before configuring page numbers after
+  TOC and section changes.
+- Limited header/footer operations to the variants enabled by the section.
+- Added a verified, bounded retry only for the idempotent `LinkToPrevious`
+  assignment after confirming Word did not apply the failed attempt. The
+  enclosing page-number command and other document mutations are never replayed.
+- Reproduced the original failure at the primary-footer unlink step, then passed
+  20 focused mixed-section/TOC iterations and two complete live QA 0–9 runs.
+
 ## 0.1.0+codex.20260910005803 — batch editing and visual QA pre-release
 
 Includes the optimization sections below, plus:

@@ -1,6 +1,6 @@
 {
   "name": "word-live",
-  "version": "0.1.0+codex.20260910005803",
+  "version": "0.1.0+codex.20260910013704",
   "description": "Edit and review open Word documents with persistent language audits, tracked corrections, native comments, images, charts, equations, layout and references.",
   "author": {
     "name": "Arkadiusz (local plugin)"

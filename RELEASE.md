@@ -14,6 +14,8 @@ General-public distribution remains gated by the public-release checklist.
   no automatic replay of dispatched Word mutations.
 - Visual-regression fixes: native footnote anchors after fields/TOCs, correct
   adjacent LaTeX superscripts and numbered equations constrained to column width.
+- Stabilized page numbering after TOC/section changes using pre-pagination,
+  active header/footer variants and verified idempotent link assignment.
 - A four-page native Word visual specimen, rendered and inspected page by page.
   See qa/VISUAL-REVIEW.md for evidence, scope and known limitations.
 
@@ -46,9 +48,6 @@ and macOS are not supported by this bridge. Do not expose port 8766 publicly.
 
 ## Open release gates
 
-- Intermittent page-number configuration failures were observed during QA;
-  the cause is not established. Inspect document state after an error; do not
-  blindly repeat mutations. This remains a known pre-release limitation.
 - Move from the legacy .NET 6 target to a supported runtime.
 - Sign the final binaries/installer and test with current antivirus protection.
   A previous Avast behavioral alert was reported; removing the PowerShell

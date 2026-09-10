@@ -57,8 +57,13 @@ This is not two uninterrupted clean runs and does not close the public gate.
 - One visual-fixture attempt failed header/footer unlink verification; two
   live runs also returned HRESULT 0x800A11FD for page numbering. The failed
   mutations were not replayed automatically. Five independent mixed-section
-  numbering fixtures subsequently passed (`Test-PageNumberStability.ps1`).
-  The intermittent cause remains unresolved and is disclosed in release notes.
+  numbering fixtures initially passed, but a repeated full fixture reproduced
+  the failure at the primary-footer `LinkToPrevious = false` assignment.
+  Word had not applied that assignment, and the same idempotent assignment later
+  succeeded on the unchanged QA document. The fix paginates before header/footer
+  edits, avoids inactive variants and retries only this property after verifying
+  its state. It passed 20 focused mixed-section/TOC iterations and two complete
+  live QA 0–9 runs.
 - This specimen does not visually certify comments/revision balloons, every
   equation syntax, oversized media in narrow columns, or every Word/printer.
 - Poppler reported missing display-font fallbacks for Symbol/ArialUnicode;
