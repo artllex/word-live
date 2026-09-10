@@ -5,32 +5,8 @@ namespace WordLiveBridge;
 
 internal sealed partial class WordController
 {
-    private static readonly int[] BusyComErrors =
-    {
-        unchecked((int)0x80010001), // RPC_E_CALL_REJECTED
-        unchecked((int)0x8001010A), // RPC_E_SERVERCALL_RETRYLATER
-    };
-
-    internal object Execute(BridgeCommand command)
-    {
-        for (var attempt = 0; ; attempt++)
-        {
-            try
-            {
-                return ExecuteOnce(command);
-            }
-            catch (COMException error) when (attempt < 5 && BusyComErrors.Contains(error.HResult))
-            {
-                Thread.Sleep(120 * (attempt + 1));
-            }
-            catch (COMException error)
-            {
-                throw new InvalidOperationException(
-                    $"Word odrzucił operację „{command.Action}” (HRESULT 0x{error.HResult:X8}): {error.Message}",
-                    error);
-            }
-        }
-    }
+    internal object Execute(BridgeCommand command) =>
+        ComExecution.ExecuteOnce(command.Action, () => ExecuteOnce(command));
 
     private static object ExecuteOnce(BridgeCommand command)
     {
@@ -41,7 +17,7 @@ internal sealed partial class WordController
         {
             try
             {
-                applicationObject = NativeWord.GetRunningApplication();
+                applicationObject = ComExecution.Connect(() => NativeWord.GetRunningApplication());
             }
             catch (COMException error)
             {
@@ -53,7 +29,7 @@ internal sealed partial class WordController
 
             if (command.Action == "list_documents")
             {
-                return ListDocuments(application);
+                return ListDocuments(application, command.Args);
             }
 
             documentObject = ResolveDocument(application, command.Args);
@@ -82,23 +58,23 @@ internal sealed partial class WordController
                 "apply_style" => ApplyStyle(document, command.Args),
                 "set_page_layout" => SetPageLayout(document, command.Args),
                 "set_columns" => SetColumns(document, command.Args),
-                "list_visuals" => ListVisuals(document),
+                "list_visuals" => ListVisuals(document, command.Args),
                 "insert_image" => InsertImage(document, command.Args),
                 "update_visual" => UpdateVisual(document, command.Args),
                 "delete_visual" => DeleteVisual(document, command.Args),
                 "insert_chart" => InsertChart(document, command.Args),
                 "get_chart" => GetChart(document, command.Args),
                 "update_chart" => UpdateChart(document, command.Args),
-                "list_captions" => ListCaptions(document),
+                "list_captions" => ListCaptions(document, command.Args),
                 "insert_caption" => InsertCaption(document, command.Args),
-                "list_tables_of_figures" => ListTablesOfFigures(document),
+                "list_tables_of_figures" => ListTablesOfFigures(document, command.Args),
                 "insert_table_of_figures" => InsertTableOfFigures(document, command.Args),
                 "update_tables_of_figures" => UpdateTablesOfFigures(document, command.Args),
                 "insert_caption_cross_reference" => InsertCaptionCrossReference(document, command.Args),
                 "apply_academic_format" => ApplyAcademicFormat(document, command.Args),
                 "get_pages" => GetPages(document, command.Args),
                 "insert_break" => InsertBreak(document, command.Args),
-                "list_tables_of_contents" => ListTablesOfContents(document),
+                "list_tables_of_contents" => ListTablesOfContents(document, command.Args),
                 "insert_table_of_contents" => InsertTableOfContents(document, command.Args),
                 "update_tables_of_contents" => UpdateTablesOfContents(document, command.Args),
                 "set_page_numbers" => SetPageNumbers(document, command.Args),
@@ -114,12 +90,12 @@ internal sealed partial class WordController
                 "list_language_audits" => ListLanguageAudits(document, command.Args),
                 "apply_language_fixes" => ApplyLanguageFixes(document, command.Args),
                 "clear_language_audit" => ClearLanguageAudit(document, command.Args),
-                "list_footnotes" => ListFootnotes(document),
+                "list_footnotes" => ListFootnotes(document, command.Args),
                 "insert_footnote" => InsertFootnote(document, command.Args),
                 "audit_polish_nonbreaking_spaces" => AuditPolishNonbreakingSpaces(document, command.Args),
                 "audit_polish_line_end_orphans" => AuditPolishLineEndOrphans(document, command.Args),
                 "fix_polish_line_end_orphans" => FixPolishLineEndOrphans(document, command.Args),
-                "list_tables" => ListTables(document),
+                "list_tables" => ListTables(document, command.Args),
                 "get_table" => GetTableData(document, command.Args),
                 "insert_table" => InsertTable(document, command.Args),
                 "set_table_cell" => SetTableCell(document, command.Args),
@@ -137,8 +113,9 @@ internal sealed partial class WordController
         }
     }
 
-    private static object ListDocuments(dynamic application)
+    private static object ListDocuments(dynamic application, JsonElement args)
     {
+        var page = ReadObjectPage(args);
         object? documentsObject = null;
         object? activeDocumentObject = null;
         var results = new List<object>();
@@ -165,7 +142,7 @@ internal sealed partial class WordController
             documentsObject = application.Documents;
             dynamic documents = documentsObject;
             var count = (int)documents.Count;
-            for (var index = 1; index <= count; index++)
+            foreach (var index in page.Indexes(count))
             {
                 object? documentObject = null;
                 try
@@ -192,7 +169,9 @@ internal sealed partial class WordController
             return new
             {
                 connected = true,
-                count = results.Count,
+                count,
+                offset = page.Offset, returned = results.Count,
+                truncated = page.HasMore(count), nextOffset = page.NextOffset(count),
                 documents = results,
             };
         }
@@ -281,26 +260,55 @@ internal sealed partial class WordController
         object? selectionObject = null;
         try
         {
-            string text;
+            var offset = GetOptionalInteger(args, "offset", 0, 0, int.MaxValue);
+            var maxCharacters = GetOptionalNullableInteger(args, "maxCharacters", 1, 100_000);
+            var paged = args.TryGetProperty("offset", out _) || maxCharacters.HasValue;
             if (scope == "selection")
             {
                 selectionObject = GetDocumentSelection(document);
                 dynamic selection = selectionObject;
                 rangeObject = selection.Range;
-                dynamic range = rangeObject;
-                text = (string)range.Text;
             }
             else if (scope == "document")
             {
                 rangeObject = document.Content;
-                dynamic range = rangeObject;
-                text = (string)range.Text;
             }
             else
             {
                 throw new ArgumentException("scope musi mieć wartość document albo selection.");
             }
 
+            dynamic selectedRange = rangeObject;
+            var scopeStart = (int)selectedRange.Start;
+            var scopeEnd = (int)selectedRange.End;
+            var totalCharacters = scopeEnd - scopeStart;
+            var start = scopeStart + Math.Min(offset, totalCharacters);
+            var end = start + Math.Min(maxCharacters ?? int.MaxValue, scopeEnd - start);
+            selectedRange.SetRange(start, end);
+            var text = Convert.ToString(selectedRange.Text) ?? string.Empty;
+            if (paged && text.Length > 0)
+            {
+                if (char.IsLowSurrogate(text[0]))
+                    throw new ArgumentException("offset przecina znak Unicode. Użyj nextOffset z poprzedniego odczytu.");
+                if (char.IsHighSurrogate(text[text.Length - 1]) && end < scopeEnd)
+                {
+                    // Keep UTF-16 pairs intact. A one-position request may need two positions.
+                    end += end - start == 1 ? 1 : -1;
+                    selectedRange.SetRange(start, end);
+                    text = Convert.ToString(selectedRange.Text) ?? string.Empty;
+                }
+            }
+            if (paged)
+            {
+                // Preserve every native character: stripping a paragraph at a page boundary loses text.
+                return new
+                {
+                    document = (string)document.Name, scope, text,
+                    characters = text.Length, offset, start, end, scopeStart, scopeEnd,
+                    totalCharacters, truncated = end < scopeEnd,
+                    nextOffset = end < scopeEnd ? (int?)(end - scopeStart) : null,
+                };
+            }
             return new
             {
                 document = (string)document.Name,

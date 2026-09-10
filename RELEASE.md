@@ -1,10 +1,21 @@
-# Word Live 0.1.0 — first-use setup pre-release
+# Word Live 0.1.0 — batch editing and visual QA pre-release
 
 This is a development release candidate, not a signed or certified public
 release. This pre-release is for testing in the existing private repository.
 General-public distribution remains gated by the public-release checklist.
 
 ## Included
+
+- Guarded text, font and paragraph/style batches (up to 100 targets), with
+  preflight checks, one Undo/save and target-scoped verification.
+- Bounded text reads and paginated object/audit results; compact edit responses
+  preserve verification and warnings. Tool count remains 69.
+- Bounded transport queues, timing diagnostics, deterministic compilation and
+  no automatic replay of dispatched Word mutations.
+- Visual-regression fixes: native footnote anchors after fields/TOCs, correct
+  adjacent LaTeX superscripts and numbered equations constrained to column width.
+- A four-page native Word visual specimen, rendered and inspected page by page.
+  See qa/VISUAL-REVIEW.md for evidence, scope and known limitations.
 
 - First-use installation from the plugin through `word_manage_bridge install`
   with explicit `consent: true`, independent of the bridge HTTP port.
@@ -35,6 +46,9 @@ and macOS are not supported by this bridge. Do not expose port 8766 publicly.
 
 ## Open release gates
 
+- Intermittent page-number configuration failures were observed during QA;
+  the cause is not established. Inspect document state after an error; do not
+  blindly repeat mutations. This remains a known pre-release limitation.
 - Move from the legacy .NET 6 target to a supported runtime.
 - Sign the final binaries/installer and test with current antivirus protection.
   A previous Avast behavioral alert was reported; removing the PowerShell

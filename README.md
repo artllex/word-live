@@ -1,5 +1,33 @@
 # Word Live
 
+Paragraph and built-in style changes can also use guarded `operations` batches
+of up to 100 complete paragraphs, including each final paragraph mark in
+`expectedText`. Each batch has one Undo/save and target-scoped verification.
+All object lists support continuation: the remaining lists use `offset` and
+`maxItems`, with unchanged native indexes and full totals.
+
+Bounded reads: `word_get_text` accepts `offset` and `maxCharacters`;
+comment/equation lists accept `offset` with their existing limits.
+Continue with `nextOffset` until null, retaining the scope and filters.
+Text offsets are native Word positions (not string indexes); chunks preserve
+paragraph marks and Unicode pairs. Restart pagination after edits or selection
+changes. Unfiltered lists read only the requested native items.
+
+Exact text corrections can be batched: `word_replace_text` accepts up to 100
+`replacements` with fresh range/count guards from the same document state.
+The batch uses one Undo record and one save. Default compact results retain
+verification and counts; use `responseDetail: "full"` for position details.
+Read results retain their full selected data with compact JSON serialization.
+
+See [performance and safety notes](qa/PERFORMANCE.md) for retry semantics,
+bounded queues, timing metadata and the scope of the current refactoring.
+
+Dependency probes coalesce simultaneous requests and reuse results for at most
+15 seconds; explicit `diagnose` refreshes them immediately. Diagnostics compare
+installed files against the current package and report missing, unreadable or
+different files without assuming every version difference is corruption.
+Both installation paths share `bridge/package-files.json` and verify copies.
+
 First-use installation is available through `word_manage_bridge`: call
 `diagnose`, obtain explicit user consent, then call `install` with
 `consent: true`. This copies the packaged bridge into the user profile without
@@ -94,7 +122,7 @@ From PowerShell:
 .\qa\Run-StaticTests.ps1
 ```
 
-The public-release QA suite also contains staged live-Word integration and regression tests. It creates dedicated QA documents, protects a second sentinel document from cross-file edits, compares structural snapshots before and after high-risk operations, exports a final PDF and requires visual sign-off:
+The public-release QA suite also contains staged live-Word integration and regression tests. It creates dedicated QA documents, protects a second sentinel document from cross-file edits, compares structural snapshots before and after high-risk operations, exports a final PDF and requires visual sign-off. The separate [visual review](qa/VISUAL-REVIEW.md) records the inspected four-page specimen and known limitations; an export alone is not a visual PASS:
 
 ```powershell
 .\qa\Run-LiveStage.ps1 -Stage 0

@@ -82,12 +82,16 @@ internal sealed partial class WordController
 
     private static object AuditPolishNonbreakingSpaces(dynamic document, JsonElement args)
     {
-        document.Repaginate();
+        WordPerformance.Repaginate(document);
         var scan = ScanPolishNonbreakingSpaces((object)document, args);
         return new
         {
             document = (string)document.Name,
             action = "audit_polish_nonbreaking_spaces",
+            exampleOffset = scan.ExampleOffset,
+            totalExamples = scan.TotalExamples,
+            truncated = scan.ExamplesTruncated,
+            nextExampleOffset = scan.NextExampleOffset,
             scan.Scope,
             compliant = scan.Total == 0,
             issues = scan.Total,
@@ -102,12 +106,16 @@ internal sealed partial class WordController
 
     private static object AuditPolishLineEndOrphans(dynamic document, JsonElement args)
     {
-        document.Repaginate();
+        WordPerformance.Repaginate(document);
         var scan = ScanPolishLineEndOrphans((object)document, args);
         return new
         {
             document = (string)document.Name,
             action = "audit_polish_line_end_orphans",
+            exampleOffset = scan.ExampleOffset,
+            totalExamples = scan.TotalExamples,
+            truncated = scan.ExamplesTruncated,
+            nextExampleOffset = scan.NextExampleOffset,
             scan.Scope,
             compliant = scan.Total == 0,
             actualLineEndOrphans = scan.Total,
@@ -145,7 +153,7 @@ internal sealed partial class WordController
 
         try
         {
-            document.Repaginate();
+            WordPerformance.Repaginate(document);
             var pagesBefore = GetDocumentPageCount((object)document, includeFootnotes: true);
             var initial = ScanPolishLineEndOrphans((object)document, scanArgs);
 
@@ -193,7 +201,7 @@ internal sealed partial class WordController
                 ApplyLineEndOrphanRepairs((object)document, current.RepairTargets);
                 replacements += current.RepairTargets.Count;
                 layoutPasses++;
-                document.Repaginate();
+                WordPerformance.Repaginate(document);
                 current = ScanPolishLineEndOrphans((object)document, scanArgs);
             }
 
@@ -208,7 +216,7 @@ internal sealed partial class WordController
                 tablesOfContentsUpdated = UpdateAllTablesOfContentsIfPresent((object)document);
                 if (tablesOfContentsUpdated > 0)
                 {
-                    document.Repaginate();
+                    WordPerformance.Repaginate(document);
                     current = ScanPolishLineEndOrphans((object)document, scanArgs);
                     while (current.Total > 0 && layoutPasses < maxPasses)
                     {
@@ -222,13 +230,13 @@ internal sealed partial class WordController
                         ApplyLineEndOrphanRepairs((object)document, current.RepairTargets);
                         replacements += current.RepairTargets.Count;
                         layoutPasses++;
-                        document.Repaginate();
+                        WordPerformance.Repaginate(document);
                         current = ScanPolishLineEndOrphans((object)document, scanArgs);
                     }
                 }
             }
 
-            document.Repaginate();
+            WordPerformance.Repaginate(document);
             var final = ScanPolishLineEndOrphans((object)document, scanArgs);
             if (final.Total > 0)
             {
@@ -310,7 +318,8 @@ internal sealed partial class WordController
         var includeNotes = GetOptionalBoolean(args, "includeFootnotesEndnotes", true);
         var includeHeadersFooters = GetOptionalBoolean(args, "includeHeadersFooters", true);
         var maxExamples = GetOptionalInteger(args, "maxExamples", 50, 0, 500);
-        var summary = new TypographyScanSummary(scope, maxExamples);
+        var summary = new TypographyScanSummary(scope, maxExamples,
+            GetOptionalInteger(args, "exampleOffset", 0, 0, int.MaxValue));
         var totalPages = GetDocumentPageCount(documentObject, includeFootnotes: true);
 
         if (scope == "selection")
@@ -392,7 +401,8 @@ internal sealed partial class WordController
             scope,
             GetOptionalBoolean(args, "includeFootnotesEndnotes", true),
             GetOptionalBoolean(args, "includeHeadersFooters", true),
-            GetOptionalInteger(args, "maxExamples", 50, 0, 500));
+            GetOptionalInteger(args, "maxExamples", 50, 0, 500),
+            GetOptionalInteger(args, "exampleOffset", 0, 0, int.MaxValue));
     }
 
     private static TypographyScanSummary ScanPolishLineEndOrphans(
@@ -410,10 +420,10 @@ internal sealed partial class WordController
         string scope,
         bool includeNotes,
         bool includeHeadersFooters,
-        int maxExamples)
+        int maxExamples, int exampleOffset = 0)
     {
         dynamic document = documentObject;
-        var summary = new TypographyScanSummary(scope, maxExamples);
+        var summary = new TypographyScanSummary(scope, maxExamples, exampleOffset);
 
         if (scope == "selection")
         {
@@ -1591,13 +1601,18 @@ internal sealed class TypographyScanSummary
 {
     private readonly int _maxExamples;
 
-    internal TypographyScanSummary(string scope, int maxExamples)
+    internal TypographyScanSummary(string scope, int maxExamples, int exampleOffset = 0)
     {
         Scope = scope;
         _maxExamples = maxExamples;
+        ExampleOffset = exampleOffset;
     }
 
     internal string Scope { get; }
+    internal int ExampleOffset { get; }
+    internal int TotalExamples { get; private set; }
+    internal bool ExamplesTruncated => TotalExamples - Math.Min(ExampleOffset, TotalExamples) > Examples.Count;
+    internal int? NextExampleOffset => ExamplesTruncated && _maxExamples > 0 ? ExampleOffset + Examples.Count : null;
     internal Dictionary<string, int> ByRule { get; } = new(StringComparer.Ordinal);
     internal Dictionary<string, int> ByStory { get; } = new(StringComparer.Ordinal);
     internal List<TypographyIssue> Examples { get; } = new();
@@ -1610,7 +1625,8 @@ internal sealed class TypographyScanSummary
     internal void AddStory(string story, int count) => ByStory[story] = ByStory.GetValueOrDefault(story) + count;
     internal void AddExample(TypographyIssue issue)
     {
-        if (Examples.Count < _maxExamples) Examples.Add(issue);
+        var index = TotalExamples++;
+        if (index >= ExampleOffset && Examples.Count < _maxExamples) Examples.Add(issue);
     }
 }
 

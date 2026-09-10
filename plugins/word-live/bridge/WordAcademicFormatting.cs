@@ -70,7 +70,7 @@ internal sealed partial class WordController
         ValidateAcademicLineSpacing(lineSpacing, "lineSpacing");
         ValidateAcademicLineSpacing(footnoteLineSpacing, "footnoteLineSpacing");
 
-        document.Repaginate();
+        WordPerformance.Repaginate(document);
         var equationGuardsBefore = ReadAcademicEquationGuards((object)document);
         var codeGuardsBefore = ReadAcademicCodeGuards((object)document);
         var automaticListRanges = ReadAcademicAutomaticListProtectedRanges((object)document);
@@ -153,7 +153,7 @@ internal sealed partial class WordController
                 null,
                 out sections);
 
-            document.Repaginate();
+            WordPerformance.Repaginate(document);
             var equationGuardsAfter = ReadAcademicEquationGuards((object)document);
             if (!AcademicEquationGuardsEqual(equationGuardsExpected!, equationGuardsAfter, out var mismatch))
             {
@@ -227,7 +227,7 @@ internal sealed partial class WordController
                 try
                 {
                     document.Undo(1);
-                    document.Repaginate();
+                    WordPerformance.Repaginate(document);
                     var restored = ReadAcademicEquationGuards((object)document);
                     var restoredCode = ReadAcademicCodeGuards((object)document);
                     rollbackVerified = AcademicEquationGuardsEqual(equationGuardsBefore, restored, out _) &&

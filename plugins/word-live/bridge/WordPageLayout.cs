@@ -21,7 +21,7 @@ internal sealed partial class WordController
         var results = new List<object>();
         try
         {
-            document.Repaginate();
+            WordPerformance.Repaginate(document);
             sectionsObject = document.Sections;
             dynamic sections = sectionsObject;
             var sectionCount = (int)sections.Count;
@@ -207,7 +207,7 @@ internal sealed partial class WordController
             var layoutsAfter = ReadAllSectionColumnLayouts(sectionsObject);
             VerifyUnselectedColumnLayoutsUnchanged(layoutsBefore, layoutsAfter, selected.Start, selected.End);
 
-            document.Repaginate();
+            WordPerformance.Repaginate(document);
             ((dynamic)undoRecordObject).EndCustomRecord();
             undoRecordStarted = false;
             var shouldSave = GetOptionalBoolean(args, "save", true);

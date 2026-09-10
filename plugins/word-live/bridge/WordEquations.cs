@@ -41,7 +41,8 @@ internal sealed partial class WordController
                           Math.Abs(widths.Left + widths.Center + widths.Right - CmToPoints(16)) < 0.01f &&
                           widths.Center > widths.Left * 2;
 
-        return quadratic.LinearText.Contains("(-b±√(b^2-4ac))/(2a)", StringComparison.Ordinal) &&
+        return quadratic.LinearText.Replace(" ", "").Contains("(-b±√(b^(2)-4ac))/(2a)", StringComparison.Ordinal) &&
+               LatexEquationConverter.Convert("p^2c^2").LinearText == "p^(2) c^(2)" &&
                summation.LinearText.Contains("∑_(i=1)^(n)", StringComparison.Ordinal) &&
                matrix.LinearText.Contains("\\matrix(a&b@c&d)", StringComparison.Ordinal) &&
                quadratic.Features.Contains("fraction", StringComparer.Ordinal) &&
@@ -103,7 +104,7 @@ internal sealed partial class WordController
                 linearization,
                 professional);
 
-            document.Repaginate();
+            WordPerformance.Repaginate(document);
             var totalPages = GetDocumentPageCount((object)document, includeFootnotes: true);
 
             ((dynamic)undoRecordObject).EndCustomRecord();
@@ -522,6 +523,7 @@ internal sealed partial class WordController
         object? sectionsObject = null;
         object? sectionObject = null;
         object? pageSetupObject = null;
+        object? columnsObject = null;
         try
         {
             sectionsObject = ((dynamic)insertionRangeObject).Sections;
@@ -538,6 +540,19 @@ internal sealed partial class WordController
             var width = Convert.ToSingle(pageSetup.PageWidth) -
                         Convert.ToSingle(pageSetup.LeftMargin) -
                         Convert.ToSingle(pageSetup.RightMargin);
+            columnsObject = pageSetup.TextColumns;
+            dynamic columns = columnsObject;
+            var columnCount = (int)columns.Count;
+            for (var index = 1; index <= columnCount; index++)
+            {
+                object? columnObject = null;
+                try
+                {
+                    columnObject = columns.Item(index);
+                    width = Math.Min(width, Convert.ToSingle(((dynamic)columnObject).Width));
+                }
+                finally { ReleaseCom(columnObject); }
+            }
             if (width < CmToPoints(6))
             {
                 throw new InvalidOperationException(
@@ -547,6 +562,7 @@ internal sealed partial class WordController
         }
         finally
         {
+            ReleaseCom(columnsObject);
             ReleaseCom(pageSetupObject);
             ReleaseCom(sectionObject);
             ReleaseCom(sectionsObject);
@@ -956,6 +972,10 @@ internal static class LatexEquationConverter
                     case '^':
                         _index++;
                         output.Append(current).Append(ParseScriptArgument());
+                        // Word needs a token boundary even after a parenthesized
+                        // script; otherwise p^(2)c^(2) becomes p^((2)c^2).
+                        if (_index < _source.Length && _source[_index] is not ('^' or '_' or '}')
+                            && !char.IsWhiteSpace(_source[_index])) output.Append(' ');
                         break;
                     case '~':
                         _index++;
@@ -1074,8 +1094,9 @@ internal static class LatexEquationConverter
                 _index++;
                 return "(" + ParseUntil('}') + ")";
             }
-            if (_source[_index] == '\\') return ParseCommand();
-            return _source[_index++].ToString();
+            if (_source[_index] == '\\') return "(" + ParseCommand() + ")";
+            // UnicodeMath must delimit LaTeX's single-token scripts.
+            return "(" + _source[_index++].ToString() + ")";
         }
 
         private string ReadConvertedGroup(string command)

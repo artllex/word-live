@@ -13,6 +13,7 @@ try {
   await assert.rejects(fs.access(target));
   const before = await inspectSetup(target);
   assert.equal(before.installed, false);
+  assert.equal(before.installation.state, 'missing');
   const result = await manageBridge('install', target, true);
   assert.equal(result.installed, true);
   assert.equal(result.changed, true);
@@ -29,13 +30,23 @@ try {
   for (const name of files) assert.ok((await fs.stat(path.join(target, 'app', name))).size > 0);
   await fs.writeFile(path.join(target, 'bridge-token.txt'), 'test-fixture-not-a-real-token');
   assert.equal((await installBridge(target, true)).changed, false);
+  const concurrent = await Promise.all(Array.from({ length: 8 }, () => manageBridge('install', target, true)));
+  assert.ok(concurrent.every(result => result.changed === false));
   assert.equal(await fs.readFile(path.join(target, 'bridge-token.txt'), 'utf8'), 'test-fixture-not-a-real-token');
   await fs.mkdir(path.join(target, '.setup-lock'));
   await assert.rejects(installBridge(target, true), /instalacja jest w toku/);
   await fs.rmdir(path.join(target, '.setup-lock'));
   await fs.writeFile(path.join(target, 'app', 'word-live.ico'), 'different');
+  const modified = await inspectSetup(target);
+  assert.equal(modified.installed, false);
+  assert.equal(modified.ready, false);
+  assert.deepEqual(modified.installation.issues, [{ file: 'word-live.ico', reason: 'different_or_modified' }]);
   await assert.rejects(installBridge(target, true), /nie nadpisano/);
   assert.equal(await fs.readFile(path.join(target, 'app', 'word-live.ico'), 'utf8'), 'different');
+  await fs.unlink(path.join(target, 'app', 'word-live.ico'));
+  const incomplete = await inspectSetup(target);
+  assert.equal(incomplete.ready, false);
+  assert.deepEqual(incomplete.installation.issues, [{ file: 'word-live.ico', reason: 'missing_file' }]);
   await assert.rejects(fs.access(path.join(target, '.setup-lock')));
   console.log('PASS: no consent/no writes; real fresh install; diagnostics; idempotence; token preservation; lock; no overwrite.');
 } finally {

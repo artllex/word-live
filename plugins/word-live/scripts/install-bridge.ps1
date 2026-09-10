@@ -17,12 +17,13 @@ else {
     Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'WordLive'
 }
 $destinationDirectory = Join-Path $localRoot 'app'
-$expectedFiles = @(
-    'WordLiveBridge.dll',
-    'WordLiveBridge.runtimeconfig.json',
-    'StartWordLiveBridge.vbs',
-    'word-live.ico'
-)
+$expectedFiles = Get-Content -LiteralPath (Join-Path $pluginRoot 'bridge\package-files.json') -Raw | ConvertFrom-Json
+if (-not $expectedFiles.Count -or @($expectedFiles | Sort-Object -Unique).Count -ne $expectedFiles.Count) {
+    throw 'Nieprawidłowa lista plików mostu.'
+}
+foreach ($file in $expectedFiles) {
+    if ($file -isnot [string] -or $file -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') { throw 'Nieprawidłowa nazwa pliku mostu.' }
+}
 
 $resolvedLocalRoot = [IO.Path]::GetFullPath($localRoot).TrimEnd('\') + '\'
 $resolvedDestination = [IO.Path]::GetFullPath($destinationDirectory).TrimEnd('\') + '\'
@@ -65,6 +66,10 @@ catch {
 New-Item -ItemType Directory -Path $destinationDirectory -Force | Out-Null
 foreach ($file in $expectedFiles) {
     Copy-Item -LiteralPath (Join-Path $sourceDirectory $file) -Destination (Join-Path $destinationDirectory $file) -Force
+    if ((Get-FileHash -LiteralPath (Join-Path $sourceDirectory $file)).Hash -ne
+        (Get-FileHash -LiteralPath (Join-Path $destinationDirectory $file)).Hash) {
+        throw "Weryfikacja kopii nie powiodła się: $file"
+    }
 }
 
 $wscript = Join-Path $env:WINDIR 'System32\wscript.exe'

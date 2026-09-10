@@ -48,6 +48,9 @@ internal sealed partial class WordController
         var includeSpelling = GetOptionalBoolean(args, "includeSpelling", true);
         var includeGrammar = GetOptionalBoolean(args, "includeGrammar", true);
         var maxErrors = GetOptionalInteger(args, "maxErrors", 500, 1, 2_000);
+        var offset = GetOptionalInteger(args, "offset", 0, 0, int.MaxValue);
+        var remainingSkip = offset;
+        var totalErrors = 0;
         var maxSuggestions = GetOptionalInteger(args, "maxSuggestions", 5, 0, 20);
         var contextCharacters = GetOptionalInteger(args, "contextCharacters", 45, 0, 250);
         if (!includeSpelling && !includeGrammar) throw new ArgumentException("Włącz includeSpelling lub includeGrammar.");
@@ -55,10 +58,9 @@ internal sealed partial class WordController
         object? scopeRangeObject = null;
         object? selectionObject = null;
         var results = new List<object>();
-        var truncated = false;
         try
         {
-            document.Repaginate();
+            WordPerformance.Repaginate(document);
             if (scope == "selection")
             {
                 selectionObject = GetDocumentSelection(document);
@@ -86,9 +88,9 @@ internal sealed partial class WordController
                     maxSuggestions,
                     contextCharacters,
                     results,
-                    ref truncated);
+                    ref remainingSkip, ref totalErrors);
             }
-            if (includeGrammar && results.Count < maxErrors)
+            if (includeGrammar)
             {
                 ReadNativeProofingCollection(
                     (object)document,
@@ -99,7 +101,7 @@ internal sealed partial class WordController
                     0,
                     contextCharacters,
                     results,
-                    ref truncated);
+                    ref remainingSkip, ref totalErrors);
             }
 
             return new
@@ -107,7 +109,12 @@ internal sealed partial class WordController
                 document = (string)document.Name,
                 scope,
                 count = results.Count,
-                truncated,
+                offset,
+                totalErrors,
+                truncated = totalErrors - Math.Min(offset, totalErrors) > results.Count,
+                nextOffset = totalErrors - Math.Min(offset, totalErrors) > results.Count
+                    ? (int?)(offset + results.Count) : null,
+                paginationOrder = "spelling-then-grammar; each returned page sorted by start",
                 errors = results.OrderBy(item => ((NativeProofingResult)item).Start).ToArray(),
                 wordNative = true,
                 note = "Word wskazuje zakresy gramatyczne, ale nie zawsze podaje konkretną zamianę; propozycję może doprecyzować model językowy.",
@@ -129,20 +136,19 @@ internal sealed partial class WordController
         int maxSuggestions,
         int contextCharacters,
         List<object> results,
-        ref bool truncated)
+        ref int remainingSkip, ref int totalErrors)
     {
         dynamic document = documentObject;
         dynamic collection = collectionObject;
         try
         {
             var count = (int)collection.Count;
-            for (var index = 1; index <= count; index++)
+            totalErrors = checked(totalErrors + count);
+            var skipped = Math.Min(remainingSkip, count);
+            remainingSkip -= skipped;
+            var endIndex = skipped + Math.Min(count - skipped, maxErrors - results.Count);
+            for (var index = skipped + 1; index <= endIndex; index++)
             {
-                if (results.Count >= maxErrors)
-                {
-                    truncated = true;
-                    break;
-                }
                 object? rangeObject = null;
                 try
                 {
@@ -419,7 +425,7 @@ internal sealed partial class WordController
             undoStarted = false;
             document.TrackFormatting = previousTrackFormatting;
             document.TrackRevisions = previousTrackRevisions;
-            document.Repaginate();
+            WordPerformance.Repaginate(document);
             if (shouldSave) document.Save();
             return new
             {
@@ -484,7 +490,9 @@ internal sealed partial class WordController
     private static object ListLanguageAudits(dynamic document, JsonElement args)
     {
         var requestedAuditId = GetOptionalNullableString(args, "auditId")?.Trim().ToUpperInvariant();
-        document.Repaginate();
+        var issueOffset = GetOptionalInteger(args, "issueOffset", 0, 0, int.MaxValue);
+        var maxIssues = GetOptionalInteger(args, "maxIssues", 500, 1, 500);
+        WordPerformance.Repaginate(document);
         var totalPages = GetDocumentPageCount((object)document, includeFootnotes: true);
         var masters = ReadLanguageAuditMasters((object)document)
             .Where(item => requestedAuditId is null || string.Equals(item.AuditId, requestedAuditId, StringComparison.OrdinalIgnoreCase))
@@ -503,11 +511,16 @@ internal sealed partial class WordController
                 scope = master.Scope,
                 originalIssueCount = master.IssueCount,
                 remainingIssueCount = snapshots.Length,
+                returnedIssueCount = snapshots.Skip(issueOffset).Take(maxIssues).Count(),
+                issueOffset,
+                truncated = snapshots.Length - Math.Min(issueOffset, snapshots.Length) > maxIssues,
+                nextIssueOffset = snapshots.Length - Math.Min(issueOffset, snapshots.Length) > maxIssues
+                    ? (int?)(issueOffset + maxIssues) : null,
                 pending = snapshots.Count(item => item.Status == "pending"),
                 declinedByRemovedMarker = snapshots.Count(item => item.Status == "declined"),
                 stale = snapshots.Count(item => item.Status == "stale"),
                 comments = CountLanguageAuditComments((object)document, master.AuditId),
-                issues = snapshots,
+                issues = snapshots.Skip(issueOffset).Take(maxIssues).ToArray(),
             });
         }
         if (requestedAuditId is not null && audits.Count == 0)

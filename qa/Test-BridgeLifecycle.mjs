@@ -28,6 +28,11 @@ try {
     assert.equal(r.structuredContent.running, ['start', 'restart'].includes(operation));
     console.log(operation + ': PASS');
   }
+  const starts = await Promise.all(Array.from({ length: 8 }, () => call('word_manage_bridge', { operation: 'start' })));
+  assert.ok(starts.every(result => !result.isError && result.structuredContent.running));
+  assert.equal(starts.filter(result => result.structuredContent.started).length, 1);
+  assert.ok(!(await call('word_manage_bridge', { operation: 'stop' })).isError);
+  console.log('Concurrent starts: exactly one launch, PASS');
   // Never launch over a different service occupying the port.
   const foreign = http.createServer((req, res) => { res.end('{"ok":true,"service":"Other service"}'); });
   await new Promise(resolve => foreign.listen(8766, '127.0.0.1', resolve));
@@ -38,7 +43,11 @@ try {
     console.log('Foreign service on port: safely rejected');
   } finally { await new Promise(resolve => foreign.close(resolve)); }
   // A normal read starts a stopped bridge, even if Word itself is not open.
-  await call('word_list_documents', {});
+  const documentList = await call('word_list_documents', {});
+  if (!documentList.isError) {
+    assert.equal(typeof documentList._meta?.['wordLive/timings']?.wordMs, 'number');
+    assert.equal(typeof documentList._meta?.['wordLive/usage']?.durationMs, 'number');
+  }
   const r = await call('word_manage_bridge', { operation: 'status' });
   assert.equal(r.structuredContent.running, true);
   console.log('Automatic start on ordinary tool call: PASS');

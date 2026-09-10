@@ -55,6 +55,7 @@ try {
         $result = $raw | ConvertFrom-Json
         if (-not $result.ok) { throw "Self-test mostu zwrócił: $raw" }
         $required = @(
+            'safeComExecution', 'editTransactions', 'performanceTimings', 'boundedQueue',
             'documentSelection', 'tableSupport', 'formattingSupport', 'structureSupport',
             'typographySupport', 'equationSupport', 'safeTextReplacement', 'visualSupport',
             'captionSupport', 'commentSupport', 'languageReviewSupport'
@@ -71,6 +72,18 @@ try {
 
     Complete-Test 'instalacja mostu przy pierwszym użyciu' {
         & $node (Join-Path $qaRoot 'Test-BridgeSetup.mjs')
+    }
+
+    Complete-Test 'cache diagnostyki i równoczesne odczyty' {
+        & $node (Join-Path $qaRoot 'Test-ProbeCache.mjs')
+    }
+
+    Complete-Test 'zwięzłe odpowiedzi zachowują wynik i ostrzeżenia' {
+        & $node (Join-Path $qaRoot 'Test-ResponseFormat.mjs')
+    }
+
+    Complete-Test 'instalator Windows i wspólna lista pakietu' {
+        & (Join-Path $qaRoot 'Test-BridgeInstaller.ps1')
     }
 
     Complete-Test 'kontrakt MCP i kompletność mapowania 69 narzędzi' {

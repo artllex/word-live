@@ -40,7 +40,7 @@ internal sealed partial class WordController
         var includeText = GetOptionalBoolean(args, "includeText", true);
         var includeFootnotes = GetOptionalBoolean(args, "includeFootnotes", true);
         var maxCharsPerPage = GetOptionalInteger(args, "maxCharsPerPage", 6_000, 100, 50_000);
-        document.Repaginate();
+        WordPerformance.Repaginate(document);
 
         var totalPages = GetDocumentPageCount((object)document, includeFootnotes);
         var footnotesByPage = includeFootnotes
@@ -177,7 +177,7 @@ internal sealed partial class WordController
             dynamic range = rangeObject;
             range.Collapse(WdCollapseEnd);
             range.InsertBreak(breakType);
-            document.Repaginate();
+            WordPerformance.Repaginate(document);
 
             return FinishEdit(document, args, "insert_break", new
             {
@@ -195,18 +195,19 @@ internal sealed partial class WordController
         }
     }
 
-    private static object ListTablesOfContents(dynamic document)
+    private static object ListTablesOfContents(dynamic document, JsonElement args)
     {
+        var page = ReadObjectPage(args);
         object? tocsObject = null;
         var results = new List<object>();
         try
         {
-            document.Repaginate();
+            WordPerformance.Repaginate(document);
             var totalPages = GetDocumentPageCount((object)document, includeFootnotes: true);
             tocsObject = document.TablesOfContents;
             dynamic tocs = tocsObject;
             var count = (int)tocs.Count;
-            for (var index = 1; index <= count; index++)
+            foreach (var index in page.Indexes(count))
             {
                 object? tocObject = null;
                 object? rangeObject = null;
@@ -243,6 +244,8 @@ internal sealed partial class WordController
             {
                 document = (string)document.Name,
                 count,
+                offset = page.Offset, returned = results.Count,
+                truncated = page.HasMore(count), nextOffset = page.NextOffset(count),
                 tablesOfContents = results,
             };
         }
@@ -282,7 +285,7 @@ internal sealed partial class WordController
                     throw new InvalidOperationException("Dokument zawiera już spis treści. Ustaw updateIfExists na true albo użyj aktualizacji spisu.");
                 }
                 var updated = UpdateTablesOfContentsCore(existingTocs, tableIndex: null, pageNumbersOnly: false);
-                document.Repaginate();
+                WordPerformance.Repaginate(document);
                 return FinishEdit(document, args, "update_table_of_contents", new
                 {
                     updated,
@@ -375,9 +378,9 @@ internal sealed partial class WordController
                 breakRange.InsertBreak(WdPageBreak);
             }
 
-            document.Repaginate();
+            WordPerformance.Repaginate(document);
             toc.UpdatePageNumbers();
-            document.Repaginate();
+            WordPerformance.Repaginate(document);
             return FinishEdit(document, args, "insert_table_of_contents", new
             {
                 table = 1,
@@ -419,7 +422,7 @@ internal sealed partial class WordController
         {
             tocsObject = document.TablesOfContents;
             var updated = UpdateTablesOfContentsCore((dynamic)tocsObject, table, pageNumbersOnly);
-            document.Repaginate();
+            WordPerformance.Repaginate(document);
             return FinishEdit(document, args, "update_table_of_contents", new
             {
                 updated,
@@ -517,7 +520,7 @@ internal sealed partial class WordController
                     skipFirstPage);
             }
 
-            document.Repaginate();
+            WordPerformance.Repaginate(document);
             var verification = VerifyPageNumberConfiguration(
                 (object)document,
                 location,
@@ -548,18 +551,19 @@ internal sealed partial class WordController
         }
     }
 
-    private static object ListFootnotes(dynamic document)
+    private static object ListFootnotes(dynamic document, JsonElement args)
     {
+        var page = ReadObjectPage(args);
         object? footnotesObject = null;
         var results = new List<object>();
         try
         {
-            document.Repaginate();
+            WordPerformance.Repaginate(document);
             var totalPages = GetDocumentPageCount((object)document, includeFootnotes: true);
             footnotesObject = document.Footnotes;
             dynamic footnotes = footnotesObject;
             var count = (int)footnotes.Count;
-            for (var index = 1; index <= count; index++)
+            foreach (var index in page.Indexes(count))
             {
                 object? footnoteObject = null;
                 object? referenceRangeObject = null;
@@ -607,6 +611,8 @@ internal sealed partial class WordController
             {
                 document = (string)document.Name,
                 count,
+                offset = page.Offset, returned = results.Count,
+                truncated = page.HasMore(count), nextOffset = page.NextOffset(count),
                 footnotes = results,
             };
         }
@@ -641,7 +647,7 @@ internal sealed partial class WordController
                 ? footnotes.Add(rangeObject, Type.Missing, text)
                 : footnotes.Add(rangeObject, reference, text);
             var index = (int)footnotes.Count;
-            document.Repaginate();
+            WordPerformance.Repaginate(document);
             var totalPages = GetDocumentPageCount((object)document, includeFootnotes: true);
             return FinishEdit(document, args, "insert_footnote", new
             {
@@ -771,13 +777,15 @@ internal sealed partial class WordController
             if (anchorText.Length == 0) throw new ArgumentException("anchorText nie może być pusty.");
             var occurrence = GetOptionalInteger(args, "occurrence", 1, 1, 10_000);
             var matchCase = GetOptionalBoolean(args, "matchCase", true);
-            var source = (string)content.Text;
-            var found = FindTextOccurrence(source, anchorText, occurrence, matchCase);
-            if (found < 0)
+            // Plain-text offsets diverge from native positions after TOC/fields.
+            var matches = FindNativeTextMatches(documentObject, anchorText, matchCase,
+                wholeWord: false, maxMatches: occurrence, contextCharacters: 0, includePresentation: false);
+            if (matches.Count < occurrence)
             {
                 throw new InvalidOperationException($"Nie znaleziono wystąpienia {occurrence} tekstu kotwicy „{anchorText}”.");
             }
-            position = location == "after-text" ? found + anchorText.Length : found;
+            var found = matches[occurrence - 1];
+            position = location == "after-text" ? found.End : found.Start;
             return (object)document.Range(position, position);
         }
         finally
@@ -1184,8 +1192,16 @@ internal sealed partial class WordController
     private static int GetDocumentPageCount(object documentObject, bool includeFootnotes)
     {
         dynamic document = documentObject;
-        var pages = Convert.ToInt32(document.ComputeStatistics(WdStatisticPages, includeFootnotes));
-        return Math.Max(1, pages);
+        object? content = null;
+        try
+        {
+            content = document.Content;
+            // wdNumberOfPagesInDocument counts the complete laid-out document,
+            // including pages occupied by notes. Unlike ComputeStatistics it
+            // does not update saved document statistics merely to read a count.
+            return Math.Max(1, Convert.ToInt32(((dynamic)content).Information[4]));
+        }
+        finally { ReleaseCom(content); }
     }
 
     private static Dictionary<int, List<object>> GetFootnotesByPage(object documentObject, int totalPages)

@@ -6,7 +6,10 @@ using System.Text.Json;
 
 namespace WordLiveBridge;
 
-internal sealed record BridgeCommand(string Action, JsonElement Args);
+internal sealed record BridgeCommand(string Action, JsonElement Args)
+{
+    internal CommandTimings Timings { get; } = new();
+}
 
 internal static class TokenStore
 {
@@ -50,16 +53,46 @@ internal sealed class BridgeServer : IDisposable
     private const int MaxRequestBytes = 4 * 1024 * 1024;
     private readonly Func<BridgeCommand, Task<object>> _execute;
     private readonly string _token;
-    private readonly TcpListener _listener = new(IPAddress.Loopback, Port);
+    private readonly TcpListener _listener;
     private readonly CancellationTokenSource _shutdown = new();
+    private readonly SemaphoreSlim _connections = new(16, 16);
     private Task? _acceptLoop;
     private int _pendingCommands;
     internal int PendingCommands => Volatile.Read(ref _pendingCommands);
 
-    internal BridgeServer(Func<BridgeCommand, Task<object>> execute)
+    internal BridgeServer(Func<BridgeCommand, Task<object>> execute, int port = Port, string? token = null)
     {
         _execute = execute;
-        _token = TokenStore.GetOrCreate();
+        _token = token ?? TokenStore.GetOrCreate();
+        _listener = new TcpListener(IPAddress.Loopback, port);
+    }
+
+    internal static async Task<bool> RunSelfTestAsync()
+    {
+        var release = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var executed = 0;
+        using var server = new BridgeServer(_ => { Interlocked.Increment(ref executed); return release.Task; }, 0, "qa-only-test-token");
+        server.Start();
+        var port = ((IPEndPoint)server._listener.LocalEndpoint).Port;
+        using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(8) };
+        http.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", "qa-only-test-token");
+        async Task<int> Send()
+        {
+            using var body = new System.Net.Http.StringContent("{\"action\":\"test\",\"args\":{}}", Encoding.UTF8, "application/json");
+            using var response = await http.PostAsync($"http://127.0.0.1:{port}/command", body);
+            return (int)response.StatusCode;
+        }
+        var requests = Enumerable.Range(0, 9).Select(_ => Send()).ToArray();
+        try {
+            var first = await Task.WhenAny(requests);
+            if (await first != 503 || Volatile.Read(ref executed) != 8) return false;
+            release.SetResult(new { test = true });
+            var statuses = await Task.WhenAll(requests);
+            return statuses.Count(status => status == 200) == 8 && statuses.Count(status => status == 503) == 1;
+        } finally {
+            release.TrySetResult(new { test = true });
+            try { await Task.WhenAll(requests); } catch { }
+        }
     }
 
     internal void Start()
@@ -75,7 +108,8 @@ internal sealed class BridgeServer : IDisposable
             try
             {
                 var client = await _listener.AcceptTcpClientAsync(_shutdown.Token).ConfigureAwait(false);
-                _ = Task.Run(() => HandleClientAsync(client));
+                if (!_connections.Wait(0)) { client.Dispose(); continue; }
+                _ = HandleAcceptedAsync(client);
             }
             catch (OperationCanceledException)
             {
@@ -88,6 +122,17 @@ internal sealed class BridgeServer : IDisposable
         }
     }
 
+    private async Task HandleAcceptedAsync(TcpClient client)
+    {
+        try { await HandleClientAsync(client).ConfigureAwait(false); }
+        // A disconnected client must not fault a detached task or replay a command.
+        catch (IOException) { }
+        catch (SocketException) { }
+        catch (OperationCanceledException) { }
+        catch (ObjectDisposedException) { }
+        finally { client.Dispose(); _connections.Release(); }
+    }
+
     private async Task HandleClientAsync(TcpClient client)
     {
         using (client)
@@ -95,7 +140,9 @@ internal sealed class BridgeServer : IDisposable
         {
             try
             {
-                var request = await ReadRequestAsync(stream, _shutdown.Token).ConfigureAwait(false);
+                using var readDeadline = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
+                readDeadline.CancelAfter(TimeSpan.FromSeconds(10));
+                var request = await ReadRequestAsync(stream, readDeadline.Token).ConfigureAwait(false);
                 if (request is null)
                 {
                     await WriteJsonAsync(stream, 400, new { ok = false, error = "Nieprawidłowe żądanie HTTP." }).ConfigureAwait(false);
@@ -132,17 +179,24 @@ internal sealed class BridgeServer : IDisposable
                 var args = root.TryGetProperty("args", out var argsElement) && argsElement.ValueKind == JsonValueKind.Object
                     ? argsElement.Clone()
                     : default;
-                Interlocked.Increment(ref _pendingCommands);
+                if (Interlocked.Increment(ref _pendingCommands) > 8)
+                {
+                    Interlocked.Decrement(ref _pendingCommands);
+                    await WriteJsonAsync(stream, 503, new { ok = false, error = "Kolejka Worda jest pełna. Polecenie nie zostało wykonane." }).ConfigureAwait(false);
+                    return;
+                }
                 try
                 {
-                    var result = await _execute(new BridgeCommand(action, args)).ConfigureAwait(false);
-                    await WriteJsonAsync(stream, 200, new { ok = true, result }).ConfigureAwait(false);
+                    var command = new BridgeCommand(action, args);
+                    var result = await _execute(command).ConfigureAwait(false);
+                    await WriteJsonAsync(stream, 200, new { ok = true, result, timings = command.Timings }).ConfigureAwait(false);
                 }
                 finally
                 {
                     Interlocked.Decrement(ref _pendingCommands);
                 }
             }
+            catch (OperationCanceledException) { }
             catch (JsonException)
             {
                 await WriteJsonAsync(stream, 400, new { ok = false, error = "Nieprawidłowy JSON." }).ConfigureAwait(false);
@@ -254,6 +308,7 @@ internal sealed class BridgeServer : IDisposable
             401 => "Unauthorized",
             404 => "Not Found",
             409 => "Conflict",
+            503 => "Service Unavailable",
             _ => "Internal Server Error",
         };
         var header = Encoding.ASCII.GetBytes(
@@ -261,8 +316,9 @@ internal sealed class BridgeServer : IDisposable
             "Content-Type: application/json; charset=utf-8\r\n" +
             $"Content-Length: {body.Length}\r\n" +
             "Connection: close\r\n\r\n");
-        await stream.WriteAsync(header).ConfigureAwait(false);
-        await stream.WriteAsync(body).ConfigureAwait(false);
+        using var writeDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await stream.WriteAsync(header.AsMemory(), writeDeadline.Token).ConfigureAwait(false);
+        await stream.WriteAsync(body.AsMemory(), writeDeadline.Token).ConfigureAwait(false);
     }
 
     public void Dispose()

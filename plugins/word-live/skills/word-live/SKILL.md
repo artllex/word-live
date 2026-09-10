@@ -16,23 +16,36 @@ The MCP server automatically starts the locally installed bridge when its port r
 1. If the user names a document or mentions multiple open documents, call `word_list_documents` once, match the requested names, and pass `document` explicitly on every subsequent call. A unique filename stem such as `Flashcards` may match `Flashcards.docx`.
 2. Otherwise call `word_live_status` before the first edit to confirm the bridge and active document.
 3. Apply the smallest operation that fulfills the request:
-   - `word_get_text` to inspect the document or selection.
+   - `word_get_text` to inspect the document or selection. For large text, request `maxCharacters` and follow `nextOffset` with the same scope; offsets are native Word positions, not string indexes. Paged text preserves paragraph marks. Prefer a fragment when a full read is unnecessary.
    - `word_replace_selection` for a selected fragment.
    - `word_insert_text` to add plain text at the start or end.
    - `word_find_text` followed by `word_replace_text` for verified exact replacements.
    - `word_insert_python_code` for Python code with Word-native syntax colours in one call.
    - `word_insert_equation` for a new editable native Office Math equation from supported LaTeX or Word UnicodeMath notation.
-   - `word_list_equations` and `word_get_equation` to identify and inspect existing native equations without relying on visible plain text.
+   - `word_list_equations` and `word_get_equation` to identify and inspect existing native equations without relying on visible plain text. For equation/comment lists, follow `nextOffset` when `truncated` is true; retain filters and limits. Native indexes are unchanged across pages. Restart all paged reads after edits or selection changes; offsets are not immutable snapshots.
    - `word_replace_equation` or `word_delete_equation` to correct or remove an existing equation without manual selection.
    - Formatting tools for fonts, paragraphs, styles, section-aware page layout, text columns and academic document presets.
+     For multiple simple font changes use `word_format_text.operations` (up to 100 ranges), with fresh native `expectedStart`, `expectedEnd`, and exact `expectedText` from reads before any edits. Supply only document, operations and save. Batch supports bold, italic, fontSize (half-point steps), fontColor and underline; ranges must not overlap, contain protected objects or mix the properties being changed. One Undo/save covers the batch; validation is limited to target text and requested properties, not global layout. Other formatting still uses individual tools.
    - Read-only Polish typography audits and a dedicated, layout-verified repair of actual one-letter visual-line orphans.
    - Page and structure tools for pagination, breaks, sections, tables of contents, page numbers and footnotes.
    - Table tools for Word-native table creation, cell data, structure and formatting.
    - Visual tools for embedded pictures, editable charts, native captions, lists of figures and cross-references.
    - Comment tools for native review threads, replies, resolution, guarded editing and deletion.
    - Language-review tools for Word-native proofing errors, persistent numbered proposals, red approval markers, comments and tracked batch fixes.
+     Follow `nextOffset` for native proofing (spelling then grammar; each page is position-sorted). For persistent audits, use `maxIssues` and follow each audit's `nextIssueOffset` with that auditId; summary counts remain global. Typography audits support `exampleOffset`/`nextExampleOffset`; maxExamples=0 requests totals only. Preserve filters and restart pagination after edits, proofing or layout changes. Never infer approval from an issue being absent from a returned page.
    - `word_replace_document` only when the user explicitly asks to replace or clear all content.
 4. Leave `save` enabled unless the user explicitly asks for an unsaved preview.
+   Batch paragraph/style changes with `word_format_paragraphs.operations` or `word_apply_style.operations`:
+   up to 100 non-overlapping complete single paragraphs, each with fresh native expectedStart,
+   expectedEnd and exact expectedText INCLUDING its final paragraph mark. Use bounded get_text
+   reads (which preserve paragraph marks) to collect guards; never guess positions from plain
+   string indexes. Supply only document, operations and save at the top level. Properties for
+   each item are the corresponding single-operation paragraph/style properties. Protected
+   objects are refused. Each batch uses one Undo/save and checks target text plus the requested
+   paragraph properties/style, not global page layout. Inspect layout separately when relevant.
+   Other object lists (documents, tables, visuals, captions, tables of figures/contents and
+   footnotes) support offset/maxItems. Follow nextOffset until null; count is the full total,
+   returned is this page size, and native indexes do not reset. Restart after edits.
 5. Report every document name and what changed in it.
 
 ## Word Live token telemetry
@@ -56,7 +69,8 @@ The MCP server automatically starts the locally installed bridge when its port r
 - For proofreading, spelling correction and any precise replacement inside a structured document, call `word_find_text` immediately before every `word_replace_text` mutation. Inspect the returned page and context, and do not change a hit marked `protected`.
 - For one intended occurrence, pass its one-based `occurrence`, `start` as `expectedStart`, and the result count as `expectedCount`. This makes Word Live stop before editing if another operation moved the text or changed the number of matches.
 - If `word_find_text` reports `truncated: true`, narrow the search before replacing; its visible `count` is not a safe total-match guard.
-- Use `all: true` only when the user intends every verified occurrence to change. When different occurrences need different corrections, process them one at a time with a fresh search after each edit; never reuse positions from an earlier document state.
+- Use `all: true` only when the user intends every verified occurrence to change. For several precise corrections, collect fresh `word_find_text` results without editing in between, then call `word_replace_text` once with `replacements` (up to 100 items). Every item must have find, replace, expectedStart and expectedCount; supply occurrence when not the first match. All positions refer to the same pre-edit document state. Overlapping ranges and protected targets reject the whole batch before writing. Do not mix batch items with top-level single-replacement parameters.
+- Prefer the default compact replacement response. It keeps counts, verification and protection information; `responseDetail: "full"` includes position lists when needed. Read tools still return their complete selected data. A full response must be requested before executing an edit; never repeat a completed edit only to obtain more detail.
 - The replacement tool uses Word's native `Find` range, verifies the exact text again immediately before writing, groups the edit in one undo record and checks the inserted text afterward. If any check fails, report the rollback; do not ask the user to press Ctrl+Z for a failed Word Live replacement.
 
 ## Language-review mode

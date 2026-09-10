@@ -37,7 +37,7 @@ internal sealed partial class WordController
                Math.Abs(CmToPoints(2.54) - 72f) < 0.01f &&
                allSections == (1, 4) &&
                selectedSections == (2, 3) &&
-               RunAcademicFormattingGuardSelfTest();
+               RunAcademicFormattingGuardSelfTest() && RunParagraphBatchSelfTest();
     }
 
     private static object GetFormatting(dynamic document, JsonElement args)
@@ -165,6 +165,7 @@ internal sealed partial class WordController
 
     private static object FormatText(dynamic document, JsonElement args)
     {
+        if (args.TryGetProperty("operations", out _)) return FormatTextBatch(document, args);
         object? rangeObject = null;
         object? selectionObject = null;
         object? fontObject = null;
@@ -261,6 +262,7 @@ internal sealed partial class WordController
 
     private static object FormatParagraphs(dynamic document, JsonElement args)
     {
+        if (args.TryGetProperty("operations", out _)) return FormatParagraphBatch(document, args, false);
         object? rangeObject = null;
         object? selectionObject = null;
         object? paragraphFormatObject = null;
@@ -303,6 +305,7 @@ internal sealed partial class WordController
 
     private static object ApplyStyle(dynamic document, JsonElement args)
     {
+        if (args.TryGetProperty("operations", out _)) return FormatParagraphBatch(document, args, true);
         object? rangeObject = null;
         object? selectionObject = null;
         try

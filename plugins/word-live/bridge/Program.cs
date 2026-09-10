@@ -105,12 +105,20 @@ internal static class Program
             var captionSupportWorks = WordController.RunCaptionSelfTest();
             var commentSupportWorks = WordController.RunCommentSelfTest();
             var languageReviewSupportWorks = WordController.RunLanguageReviewSelfTest();
-            var ok = hasRequiredKinds && documentSelectionWorks && tableSupportWorks && formattingSupportWorks &&
+            var safeComExecution = ComExecution.RunSelfTest();
+            var editTransactions = WordController.RunEditTransactionSelfTest();
+            var performanceTimings = WordPerformance.RunSelfTest();
+            var boundedQueue = BridgeServer.RunSelfTestAsync().GetAwaiter().GetResult();
+            var ok = safeComExecution && editTransactions && performanceTimings && boundedQueue && hasRequiredKinds && documentSelectionWorks && tableSupportWorks && formattingSupportWorks &&
                      structureSupportWorks && typographySupportWorks && equationSupportWorks && safeTextReplacementWorks &&
                      visualSupportWorks && captionSupportWorks && commentSupportWorks && languageReviewSupportWorks;
             var payload = JsonSerializer.Serialize(new
             {
                 ok,
+                safeComExecution,
+                editTransactions,
+                performanceTimings,
+                boundedQueue,
                 syntaxSpans = spans.Count,
                 documentSelection = documentSelectionWorks,
                 tableSupport = tableSupportWorks,
@@ -164,6 +172,7 @@ internal sealed class BridgeApplicationContext : ApplicationContext
 
     private Task<object> ExecuteOnWordThreadAsync(BridgeCommand command)
     {
+        var queued = System.Diagnostics.Stopwatch.StartNew();
         var completion = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
         _uiContext.Post(_ =>
         {
@@ -171,7 +180,10 @@ internal sealed class BridgeApplicationContext : ApplicationContext
             {
                 if (_stop.WaitOne(0))
                     throw new InvalidOperationException("Most jest ponownie uruchamiany. Ponów polecenie za chwilę.");
-                completion.SetResult(_wordController.Execute(command));
+                if (queued.Elapsed > TimeSpan.FromSeconds(20))
+                    throw new InvalidOperationException("Przekroczono czas oczekiwania w kolejce. Polecenie nie zostało wykonane.");
+                command.Timings.QueueMs = queued.Elapsed.TotalMilliseconds;
+                completion.SetResult(WordPerformance.Measure(command.Timings, () => _wordController.Execute(command)));
             }
             catch (Exception error)
             {

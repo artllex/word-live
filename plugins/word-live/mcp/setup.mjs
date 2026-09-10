@@ -4,10 +4,15 @@ import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { cachedProbe } from './probe-cache.mjs';
 
 const run = promisify(execFile);
 const bundle = fileURLToPath(new URL('../bridge/publish/', import.meta.url));
-const files = ['WordLiveBridge.dll', 'WordLiveBridge.runtimeconfig.json', 'StartWordLiveBridge.vbs', 'word-live.ico'];
+const files = JSON.parse(await fs.readFile(new URL('../bridge/package-files.json', import.meta.url), 'utf8'));
+if (!Array.isArray(files) || files.length === 0 || new Set(files).size !== files.length ||
+    files.some(name => typeof name !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name))) {
+  throw new Error('Nieprawidłowa lista plików mostu.');
+}
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 export const dotnetPath = () => path.join(process.env.ProgramW6432 || process.env.ProgramFiles || 'C:\\Program Files', 'dotnet', 'dotnet.exe');
 
@@ -16,7 +21,7 @@ async function plainDirectory(directory) {
   if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('Instalacja nie obsługuje dowiązań w ścieżce docelowej.');
 }
 
-export async function wordAvailability() {
+async function probeWord() {
   if (process.platform !== 'win32') return 'unsupported_platform';
   const reg = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'reg.exe');
   let unknown = false;
@@ -29,7 +34,7 @@ export async function wordAvailability() {
   return unknown ? 'unknown' : 'not_installed';
 }
 
-async function runtimeAvailability() {
+async function probeRuntime() {
   if (process.platform !== 'win32') return 'missing';
   try {
     const { stdout } = await run(dotnetPath(), ['--list-runtimes'], { windowsHide: true, timeout: 5000 });
@@ -37,21 +42,43 @@ async function runtimeAvailability() {
   } catch (error) { return error.code === 'ENOENT' ? 'missing' : 'unknown'; }
 }
 
-export async function inspectSetup(dataDirectory, { runtimeProbe = runtimeAvailability, wordProbe = wordAvailability } = {}) {
-  let installed = false;
+export const wordAvailability = cachedProbe(probeWord);
+const runtimeAvailability = cachedProbe(probeRuntime);
+
+export async function inspectInstallation(dataDirectory, source = bundle) {
+  const issues = [];
+  const destination = path.join(dataDirectory, 'app');
   try {
-    await plainDirectory(path.join(dataDirectory, 'app'));
-    for (const name of files) {
-      const stat = await fs.lstat(path.join(dataDirectory, 'app', name));
-      if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('Invalid installed file');
+    await plainDirectory(destination);
+  } catch (error) {
+    return { state: error.code === 'ENOENT' ? 'missing' : 'unreadable', issues: [] };
+  }
+  for (const name of files) {
+    try {
+      const target = path.join(destination, name);
+      const stat = await fs.lstat(target);
+      if (!stat.isFile() || stat.isSymbolicLink()) {
+        issues.push({ file: name, reason: 'invalid_file' });
+      } else if (hash(await fs.readFile(target)) !== hash(await fs.readFile(path.join(source, name)))) {
+        issues.push({ file: name, reason: 'different_or_modified' });
+      }
+    } catch (error) {
+      issues.push({ file: name, reason: error.code === 'ENOENT' ? 'missing_file' : 'unreadable' });
     }
-    installed = true;
-  } catch {}
-  const [runtime, word] = await Promise.all([runtimeProbe(), wordProbe()]);
+  }
+  return { state: issues.length ? 'needs_attention' : 'current', issues };
+}
+
+export async function inspectSetup(dataDirectory, { runtimeProbe = runtimeAvailability, wordProbe = wordAvailability } = {}) {
+  const [installation, runtime, word] = await Promise.all([
+    inspectInstallation(dataDirectory), runtimeProbe({ fresh: true }), wordProbe({ fresh: true }),
+  ]);
+  const installed = installation.state === 'current';
   return {
-    installed, location: path.join(dataDirectory, 'app'), platform: process.platform,
+    installed, installation, location: path.join(dataDirectory, 'app'), platform: process.platform,
     runtime, word, ready: installed && runtime === 'available' && word === 'registered',
-    message: !installed ? 'Most nie jest zainstalowany. Zapytaj użytkownika o zgodę, następnie użyj install z consent=true.'
+    message: !installed && installation.state !== 'missing' ? 'Instalacja jest niepełna, niedostępna lub różni się od pakietu. Sprawdź installation.issues; użyj instalatora aktualizacji. Nie nadpisano plików.'
+      : !installed ? 'Most nie jest zainstalowany. Zapytaj użytkownika o zgodę, następnie użyj install z consent=true.'
       : runtime !== 'available' ? 'Most zainstalowany. Wymagany .NET 6 Desktop Runtime x64; nie pobrano go automatycznie.'
       : word === 'not_installed' ? 'Most zainstalowany. Zainstaluj desktopowy Microsoft Word, aby korzystać z edycji na żywo.'
       : word !== 'registered' ? 'Nie udało się potwierdzić instalacji Worda.'

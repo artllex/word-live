@@ -32,7 +32,7 @@ $references += @(Get-ChildItem -LiteralPath $desktopRef -Filter '*.dll' |
 $sources = @(Get-ChildItem -LiteralPath $bridgeDirectory -Filter '*.cs' | ForEach-Object FullName)
 
 New-Item -ItemType Directory -Path $publishDirectory -Force | Out-Null
-& $csc /nologo /noconfig /nostdlib+ /langversion:latest /nullable:enable /target:winexe /platform:x64 `
+& $csc /nologo /noconfig /nostdlib+ /langversion:latest /nullable:enable /deterministic+ /target:winexe /platform:x64 `
     ('/out:' + (Join-Path $publishDirectory 'WordLiveBridge.dll')) ('/win32icon:' + (Join-Path $pluginRoot 'assets\word-live.ico')) /main:WordLiveBridge.Program $references $sources
 if ($LASTEXITCODE -ne 0) {
     throw "Kompilacja Word Live Bridge nie powiodła się (kod $LASTEXITCODE)."

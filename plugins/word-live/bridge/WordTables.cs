@@ -15,14 +15,15 @@ internal sealed partial class WordController
         using var json = JsonDocument.Parse("{\"data\":[[\"Pytanie\",\"Odpowiedź\"],[\"2+2\",4]]}");
         var data = ReadTableData(json.RootElement, "data", required: true);
         ValidateDataFits(data, 2, 2);
-        return data.Count == 2 &&
+        return RunObjectPagingSelfTest() && data.Count == 2 &&
                data[1][1] == "4" &&
                StripCellMarkers("test\r\a") == "test" &&
                ParseHexColor("#112233", "testColor") == PythonSyntax.Rgb(0x11, 0x22, 0x33);
     }
 
-    private static object ListTables(dynamic document)
+    private static object ListTables(dynamic document, JsonElement args)
     {
+        var page = ReadObjectPage(args);
         object? tablesObject = null;
         var results = new List<object>();
         try
@@ -30,7 +31,7 @@ internal sealed partial class WordController
             tablesObject = document.Tables;
             dynamic tables = tablesObject;
             var count = (int)tables.Count;
-            for (var index = 1; index <= count; index++)
+            foreach (var index in page.Indexes(count))
             {
                 object? tableObject = null;
                 try
@@ -66,7 +67,9 @@ internal sealed partial class WordController
             return new
             {
                 document = (string)document.Name,
-                count = results.Count,
+                count,
+                offset = page.Offset, returned = results.Count,
+                truncated = page.HasMore(count), nextOffset = page.NextOffset(count),
                 tables = results,
             };
         }

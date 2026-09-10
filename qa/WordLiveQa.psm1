@@ -77,6 +77,13 @@ function Invoke-WordLiveCommand {
         throw "Word Live [$Action]: $message"
     }
     if (-not $response.ok) { throw "Word Live [$Action]: $($response.error)" }
+    if ($response.timings) {
+        $performanceDirectory = Join-Path $PSScriptRoot 'artifacts'
+        New-Item -ItemType Directory -Path $performanceDirectory -Force | Out-Null
+        $performancePath = Join-Path $performanceDirectory ('performance-' + (Get-Date -Format 'yyyyMMdd') + '.jsonl')
+        @{ action = $Action; timestamp = [DateTime]::UtcNow.ToString('o'); timings = $response.timings } |
+            ConvertTo-Json -Compress | Add-Content -LiteralPath $performancePath -Encoding UTF8
+    }
     return $response.result
 }
 

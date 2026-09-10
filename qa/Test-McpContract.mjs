@@ -6,7 +6,33 @@ import { spawn } from "node:child_process";
 
 const qaDirectory = dirname(fileURLToPath(import.meta.url));
 const serverPath = resolve(qaDirectory, "../plugins/word-live/mcp/server.mjs");
-const serverSource = await readFile(serverPath, "utf8");
+const { toolActions } = await import('../plugins/word-live/mcp/tool-registry.mjs');
+const { tools: registryTools } = await import('../plugins/word-live/mcp/tool-registry.mjs');
+for (const name of ['word_list_documents', 'word_list_tables', 'word_list_visuals',
+  'word_list_captions', 'word_list_tables_of_figures', 'word_list_tables_of_contents', 'word_list_footnotes']) {
+  const schema = registryTools.find(tool => tool.name === name).inputSchema;
+  assert.equal(schema.properties.offset.minimum, 0);
+  assert.equal(schema.properties.maxItems.maximum, 2000);
+}
+for (const name of ['word_format_paragraphs', 'word_apply_style']) {
+  const schema = registryTools.find(tool => tool.name === name).inputSchema.properties.operations;
+  assert.equal(schema.maxItems, 100);
+  for (const guard of ['expectedStart', 'expectedEnd', 'expectedText']) assert.ok(schema.items.required.includes(guard));
+  assert.equal(schema.items.additionalProperties, false);
+}
+const fontBatchSchema = registryTools.find(tool => tool.name === 'word_format_text').inputSchema.properties.operations;
+assert.equal(fontBatchSchema.maxItems, 100);
+assert.deepEqual(fontBatchSchema.items.required, ['expectedStart', 'expectedEnd', 'expectedText']);
+for (const [name, field] of [
+  ['word_get_proofing_errors', 'offset'], ['word_list_language_audits', 'issueOffset'],
+  ['word_audit_polish_nonbreaking_spaces', 'exampleOffset'], ['word_audit_polish_line_end_orphans', 'exampleOffset'],
+]) assert.equal(registryTools.find(tool => tool.name === name).inputSchema.properties[field].minimum, 0);
+for (const name of ['word_get_text', 'word_list_comments', 'word_list_equations']) {
+  const schema = registryTools.find(tool => tool.name === name).inputSchema;
+  assert.equal(schema.properties.offset.minimum, 0);
+  assert.equal(schema.properties.offset.type, 'integer');
+}
+assert.equal(registryTools.find(tool => tool.name === 'word_get_text').inputSchema.properties.maxCharacters.maximum, 100000);
 
 const expectedTools = [
   "word_manage_bridge",
@@ -81,7 +107,7 @@ const unknown = responses.find((response) => response.id === 3)?.error;
 const usage = responses.find((response) => response.id === 4)?.result?.structuredContent;
 assert.equal(initialized?.serverInfo?.name, "word-live");
 assert.equal(initialized?.protocolVersion, "2025-06-18");
-assert.match(initialized?.instructions ?? "", /fresh (?:native ranges|occurrence)/u);
+assert.match(initialized?.instructions ?? "", /fresh (?:native ranges|occurrence|word_find_text)/u);
 assert.match(initialized?.instructions ?? "", /one Undo record/u);
 assert.equal(unknown?.code, -32601);
 assert.equal(usage?.officialCodexUsage, false);
@@ -90,6 +116,10 @@ assert.equal(usage?.excludesThisUsageQuery, true);
 assert.match(usage?.note ?? "", /nie rozliczenie tokenów konta OpenAI/u);
 
 const tools = listed?.tools ?? [];
+const replacementSchema = tools.find(tool => tool.name === 'word_replace_text').inputSchema;
+assert.deepEqual(replacementSchema.properties.replacements.items.required, ['find', 'replace', 'expectedStart', 'expectedCount']);
+assert.equal(replacementSchema.properties.replacements.maxItems, 100);
+assert.deepEqual(replacementSchema.properties.responseDetail.enum, ['compact', 'full']);
 const deniedInstall = responses.find(response => response.id === 5)?.result;
 assert.equal(deniedInstall?.isError, true);
 assert.match(JSON.stringify(deniedInstall), /consent=true/);
@@ -111,9 +141,10 @@ for (const tool of tools) {
   if (tool.annotations.readOnlyHint) assert.equal(tool.annotations.destructiveHint, false);
 }
 
-const actionsBlock = serverSource.match(/const toolActions = \{(?<body>[\s\S]*?)\n\};/u)?.groups?.body ?? "";
-const mappedNames = [...actionsBlock.matchAll(/^\s*(word_[a-z0-9_]+):\s*"[a-z0-9_]+",?\s*$/gmu)]
-  .map((match) => match[1]);
+const mappedNames = Object.keys(toolActions);
+assert.equal(Object.getPrototypeOf(toolActions), null);
+assert.equal(toolActions.word_live_status, 'status');
+for (const tool of tools) assert.equal(toolActions[tool.name], tool.name === 'word_live_status' ? 'status' : tool.name.slice(5));
 assert.deepEqual([...mappedNames].sort(), [...expectedTools].sort(), "Tool/action map differs from tools/list");
 
 const readOnlyNames = new Set(tools.filter((tool) => tool.annotations.readOnlyHint).map((tool) => tool.name));

@@ -93,24 +93,39 @@ internal sealed partial class WordController
 
     private static object ListEquations(dynamic document, JsonElement args)
     {
-        document.Repaginate();
+        WordPerformance.Repaginate(document);
         var page = GetOptionalNullableInteger(args, "page", 1, int.MaxValue);
         var maxEquations = GetOptionalInteger(args, "maxEquations", 200, 1, 2_000);
-        var snapshots = ReadEquationSnapshots((object)document);
+        var offset = GetOptionalInteger(args, "offset", 0, 0, int.MaxValue);
+        object? equationsObject = null;
+        int totalEquations;
+        try
+        {
+            equationsObject = document.OMaths;
+            totalEquations = (int)((dynamic)equationsObject).Count;
+        }
+        finally { ReleaseCom(equationsObject); }
+        // Read only requested indexes without a page filter; mutations keep full snapshots.
+        var snapshots = ReadEquationSnapshots((object)document,
+            page.HasValue ? 0 : offset, page.HasValue ? int.MaxValue : maxEquations);
         var matches = snapshots
             .Where(item => !page.HasValue || item.Page == page.Value)
+            .Skip(page.HasValue ? offset : 0)
             .Take(maxEquations)
             .ToArray();
-        var totalMatches = snapshots.Count(item => !page.HasValue || item.Page == page.Value);
+        var totalMatches = page.HasValue ? snapshots.Count(item => item.Page == page.Value) : totalEquations;
 
         return new
         {
             document = (string)document.Name,
             saved = (bool)document.Saved,
-            totalEquations = snapshots.Count,
+            totalEquations,
             count = matches.Length,
             totalMatches,
-            truncated = totalMatches > matches.Length,
+            offset,
+            truncated = totalMatches - Math.Min(offset, totalMatches) > matches.Length,
+            nextOffset = totalMatches - Math.Min(offset, totalMatches) > matches.Length
+                ? (int?)(offset + matches.Length) : null,
             page,
             equations = matches,
         };
@@ -118,7 +133,7 @@ internal sealed partial class WordController
 
     private static object GetEquation(dynamic document, JsonElement args)
     {
-        document.Repaginate();
+        WordPerformance.Repaginate(document);
         var snapshots = ReadEquationSnapshots((object)document);
         var equation = ResolveEquationSnapshot(snapshots, args);
         return new
@@ -137,7 +152,7 @@ internal sealed partial class WordController
         var layout = NormalizeEquationLayout(requestedLayout);
         var professional = GetOptionalBoolean(args, "professional", true);
         var shouldSave = GetOptionalBoolean(args, "save", true);
-        document.Repaginate();
+        WordPerformance.Repaginate(document);
         var beforePages = GetDocumentPageCount((object)document, includeFootnotes: true);
         var beforeEquations = ReadEquationSnapshots((object)document);
         var selected = ResolveEquationSnapshot(beforeEquations, args);
@@ -179,7 +194,7 @@ internal sealed partial class WordController
                 professional);
 
             UpdateEquationSequenceFields((object)document);
-            document.Repaginate();
+            WordPerformance.Repaginate(document);
             var afterPages = GetDocumentPageCount((object)document, includeFootnotes: true);
             var afterEquations = ReadEquationSnapshots((object)document);
             var removedEquations = beforeEquations.Count + 1 - afterEquations.Count;
@@ -190,9 +205,7 @@ internal sealed partial class WordController
             }
             var inserted = FindInsertedEquation(afterEquations, insertion);
 
-            ((dynamic)undoRecordObject).EndCustomRecord();
-            undoRecordStarted = false;
-            if (shouldSave) document.Save();
+            CommitVerifiedEdit(document, undoRecordObject, ref undoRecordStarted, shouldSave);
 
             return new
             {
@@ -250,7 +263,7 @@ internal sealed partial class WordController
     private static object DeleteEquation(dynamic document, JsonElement args)
     {
         var shouldSave = GetOptionalBoolean(args, "save", true);
-        document.Repaginate();
+        WordPerformance.Repaginate(document);
         var beforePages = GetDocumentPageCount((object)document, includeFootnotes: true);
         var beforeEquations = ReadEquationSnapshots((object)document);
         var selected = ResolveEquationSnapshot(beforeEquations, args);
@@ -270,7 +283,7 @@ internal sealed partial class WordController
             changesApplied = true;
             DeleteEquationTarget((object)document, target);
             UpdateEquationSequenceFields((object)document);
-            document.Repaginate();
+            WordPerformance.Repaginate(document);
             var afterPages = GetDocumentPageCount((object)document, includeFootnotes: true);
             var afterEquations = ReadEquationSnapshots((object)document);
             var removedEquations = beforeEquations.Count - afterEquations.Count;
@@ -280,9 +293,7 @@ internal sealed partial class WordController
                     "Kontrola końcowa nie potwierdziła usunięcia wskazanego równania.");
             }
 
-            ((dynamic)undoRecordObject).EndCustomRecord();
-            undoRecordStarted = false;
-            if (shouldSave) document.Save();
+            CommitVerifiedEdit(document, undoRecordObject, ref undoRecordStarted, shouldSave);
 
             return new
             {
@@ -325,7 +336,8 @@ internal sealed partial class WordController
         }
     }
 
-    private static IReadOnlyList<EquationSnapshot> ReadEquationSnapshots(object documentObject)
+    private static IReadOnlyList<EquationSnapshot> ReadEquationSnapshots(
+        object documentObject, int offset = 0, int maxEquations = int.MaxValue)
     {
         dynamic document = documentObject;
         var results = new List<EquationSnapshot>();
@@ -335,7 +347,10 @@ internal sealed partial class WordController
         {
             equationsObject = document.OMaths;
             dynamic equations = equationsObject;
-            for (var index = 1; index <= (int)equations.Count; index++)
+            var equationCount = (int)equations.Count;
+            var skipped = Math.Min(offset, equationCount);
+            var endIndex = skipped + Math.Min(maxEquations, equationCount - skipped);
+            for (var index = skipped + 1; index <= endIndex; index++)
             {
                 object? equationObject = null;
                 object? equationRangeObject = null;

@@ -26,15 +26,18 @@ internal sealed partial class WordController
                CaptionSequencePattern.IsMatch(" SEQ Rysunek \\* ARABIC ");
     }
 
-    private static object ListCaptions(dynamic document)
+    private static object ListCaptions(dynamic document, JsonElement args)
     {
-        document.Repaginate();
+        var paging = ReadObjectPage(args);
+        WordPerformance.Repaginate(document);
         var captions = ReadCaptions((object)document);
         var totalPages = GetDocumentPageCount((object)document, true);
         return new
         {
             document = (string)document.Name,
             count = captions.Count,
+            offset = paging.Offset, returned = paging.Returned(captions.Count),
+            truncated = paging.HasMore(captions.Count), nextOffset = paging.NextOffset(captions.Count),
             captions = captions.Select((caption, index) => new
             {
                 caption = index + 1,
@@ -44,7 +47,7 @@ internal sealed partial class WordController
                 caption.Start,
                 caption.End,
                 page = FindPageForPosition((object)document, caption.Start, totalPages),
-            }).ToArray(),
+            }).Skip(paging.Offset).Take(paging.Limit).ToArray(),
         };
     }
 
@@ -134,7 +137,7 @@ internal sealed partial class WordController
                 CaptionPositionId(position),
                 false);
             document.Fields.Update();
-            document.Repaginate();
+            WordPerformance.Repaginate(document);
 
             var caption = ReadCaptions((object)document)
                 .Where(item => string.Equals(item.Label, label, StringComparison.OrdinalIgnoreCase))
@@ -152,7 +155,7 @@ internal sealed partial class WordController
                 sourcePrefix);
 
             document.Fields.Update();
-            document.Repaginate();
+            WordPerformance.Repaginate(document);
             var verifiedCaption = ReadCaptions((object)document)
                 .FirstOrDefault(item => item.Start == caption.Start ||
                     (string.Equals(item.Label, label, StringComparison.OrdinalIgnoreCase) && item.Text.Contains(title, StringComparison.Ordinal)))
@@ -241,7 +244,7 @@ internal sealed partial class WordController
                 true);
             ((dynamic)tableObject).Update();
             ((dynamic)tableObject).UpdatePageNumbers();
-            document.Repaginate();
+            WordPerformance.Repaginate(document);
             return FinishEdit(document, args, "insert_table_of_figures", new
             {
                 label,
@@ -263,17 +266,19 @@ internal sealed partial class WordController
         }
     }
 
-    private static object ListTablesOfFigures(dynamic document)
+    private static object ListTablesOfFigures(dynamic document, JsonElement args)
     {
+        var paging = ReadObjectPage(args);
         object? tablesObject = null;
         var items = new List<object>();
         try
         {
-            document.Repaginate();
+            WordPerformance.Repaginate(document);
             var totalPages = GetDocumentPageCount((object)document, true);
             tablesObject = document.TablesOfFigures;
             dynamic tables = tablesObject;
-            for (var index = 1; index <= (int)tables.Count; index++)
+            var count = (int)tables.Count;
+            foreach (var index in paging.Indexes(count))
             {
                 object? tableObject = null;
                 object? rangeObject = null;
@@ -302,7 +307,9 @@ internal sealed partial class WordController
                     ReleaseCom(tableObject);
                 }
             }
-            return new { document = (string)document.Name, count = items.Count, tablesOfFigures = items };
+            return new { document = (string)document.Name, count, tablesOfFigures = items,
+                offset = paging.Offset, returned = items.Count,
+                truncated = paging.HasMore(count), nextOffset = paging.NextOffset(count) };
         }
         finally { ReleaseCom(tablesObject); }
     }
@@ -332,7 +339,7 @@ internal sealed partial class WordController
                 }
                 finally { ReleaseCom(tableObject); }
             }
-            document.Repaginate();
+            WordPerformance.Repaginate(document);
             return FinishEdit(document, args, "update_tables_of_figures", new { updated = last - first + 1 });
         }
         finally { ReleaseCom(tablesObject); }
@@ -373,7 +380,7 @@ internal sealed partial class WordController
                 false,
                 string.Empty);
             document.Fields.Update();
-            document.Repaginate();
+            WordPerformance.Repaginate(document);
             var fieldsAfter = (int)document.Fields.Count;
             if (fieldsAfter <= fieldsBefore)
                 throw new InvalidOperationException("Word nie utworzył natywnego pola odsyłacza.");

@@ -49,13 +49,14 @@ internal sealed partial class WordController
                !IsPrivateOrLocalAddress(IPAddress.Parse("8.8.8.8"));
     }
 
-    private static object ListVisuals(dynamic document)
+    private static object ListVisuals(dynamic document, JsonElement args)
     {
-        document.Repaginate();
+        var page = ReadObjectPage(args);
+        WordPerformance.Repaginate(document);
         var totalPages = GetDocumentPageCount((object)document, includeFootnotes: true);
         var locators = ReadVisualLocators((object)document);
         var results = new List<object>();
-        foreach (var locator in locators)
+        foreach (var locator in locators.Skip(page.Offset).Take(page.Limit))
         {
             object? visualObject = null;
             object? rangeObject = null;
@@ -105,7 +106,9 @@ internal sealed partial class WordController
         return new
         {
             document = (string)document.Name,
-            count = results.Count,
+            count = locators.Count,
+            offset = page.Offset, returned = results.Count,
+            truncated = page.HasMore(locators.Count), nextOffset = page.NextOffset(locators.Count),
             images = locators.Count(item => item.Kind == "image"),
             charts = locators.Count(item => item.Kind == "chart"),
             visuals = results,
@@ -183,7 +186,7 @@ internal sealed partial class WordController
                 title,
                 args);
 
-            document.Repaginate();
+            WordPerformance.Repaginate(document);
             var locator = FindVisualClosestTo((object)document, insertedStart, "image");
             VerifyVisualDimensions(insertedObject, widthCm, heightCm);
 
@@ -308,7 +311,7 @@ internal sealed partial class WordController
                 title,
                 args);
 
-            document.Repaginate();
+            WordPerformance.Repaginate(document);
             var updated = FindVisualClosestTo((object)document, start, locator.Kind);
             VerifyVisualDimensions(visualObject, widthCm, heightCm);
             ((dynamic)undoRecordObject).EndCustomRecord();
@@ -358,7 +361,7 @@ internal sealed partial class WordController
         {
             visualObject = GetVisualObject((object)document, locator);
             ((dynamic)visualObject).Delete();
-            document.Repaginate();
+            WordPerformance.Repaginate(document);
             return FinishEdit(document, args, "delete_visual", new
             {
                 visual = visualIndex,
@@ -431,7 +434,7 @@ internal sealed partial class WordController
                 xAxisTitle,
                 yAxisTitle);
 
-            document.Repaginate();
+            WordPerformance.Repaginate(document);
             var start = GetVisualStart(visualObject, floating: false);
             var locator = FindVisualClosestTo((object)document, start, "chart");
             VerifyChart(chartObject, categories, series, chartType);
@@ -563,7 +566,7 @@ internal sealed partial class WordController
             ApplyChartAppearance(chart, title, showLegend, legendPosition, xAxisTitle, yAxisTitle);
             if (widthCm.HasValue) ((dynamic)visualObject).Width = CmToPoints(widthCm.Value);
             if (heightCm.HasValue) ((dynamic)visualObject).Height = CmToPoints(heightCm.Value);
-            document.Repaginate();
+            WordPerformance.Repaginate(document);
             VerifyChart(chartObject, categories, series, effectiveType);
             ((dynamic)undoRecordObject).EndCustomRecord();
             undoStarted = false;

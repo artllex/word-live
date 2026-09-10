@@ -24,17 +24,19 @@ internal sealed partial class WordController
         var includeReplies = GetOptionalBoolean(args, "includeReplies", true);
         var contextCharacters = GetOptionalInteger(args, "contextCharacters", 45, 0, 250);
         var maxComments = GetOptionalInteger(args, "maxComments", 200, 1, 2_000);
+        var offset = GetOptionalInteger(args, "offset", 0, 0, int.MaxValue);
         object? commentsObject = null;
         var results = new List<object>();
         try
         {
-            document.Repaginate();
+            WordPerformance.Repaginate(document);
             var totalPages = GetDocumentPageCount((object)document, includeFootnotes: true);
             commentsObject = document.Comments;
             dynamic comments = commentsObject;
             var count = (int)comments.Count;
-            var visibleCount = Math.Min(count, maxComments);
-            for (var index = 1; index <= visibleCount; index++)
+            var skipped = Math.Min(offset, count);
+            var visibleEnd = skipped + Math.Min(count - skipped, maxComments);
+            for (var index = skipped + 1; index <= visibleEnd; index++)
             {
                 object? commentObject = null;
                 object? repliesObject = null;
@@ -87,7 +89,9 @@ internal sealed partial class WordController
                 document = (string)document.Name,
                 count,
                 returned = results.Count,
-                truncated = count > maxComments,
+                offset,
+                truncated = visibleEnd < count,
+                nextOffset = visibleEnd < count ? (int?)visibleEnd : null,
                 includeReplies,
                 comments = results,
             };
@@ -106,7 +110,7 @@ internal sealed partial class WordController
         object? targetObject = null;
         try
         {
-            document.Repaginate();
+            WordPerformance.Repaginate(document);
             commentsObject = document.Comments;
             dynamic comments = commentsObject;
             if (commentIndex > (int)comments.Count)
@@ -182,10 +186,8 @@ internal sealed partial class WordController
             if (!string.Equals(actualText, NormalizePageText(text), StringComparison.Ordinal) || actualStart != start || (int)comments.Count != countBefore + 1)
                 throw new InvalidOperationException("Kontrola końcowa nie potwierdziła utworzenia komentarza przy zamówionym zakresie.");
 
-            ((dynamic)undoRecordObject).EndCustomRecord();
-            undoStarted = false;
-            if (shouldSave) document.Save();
-            document.Repaginate();
+            CommitVerifiedEdit(document, undoRecordObject, ref undoStarted, shouldSave);
+            WordPerformance.Repaginate(document);
             var totalPages = GetDocumentPageCount((object)document, includeFootnotes: true);
             return new
             {
@@ -210,7 +212,7 @@ internal sealed partial class WordController
         }
         catch (Exception error)
         {
-            if (!RollBackCommentEdit(document, undoRecordObject, ref undoStarted, changed))
+            if (!RollBackVerifiedEdit(document, undoRecordObject, ref undoStarted, changed))
                 throw new InvalidOperationException("Nie udało się dodać komentarza ani potwierdzić automatycznego wycofania. Dokumentu nie zapisano.", error);
             throw new InvalidOperationException("Nie udało się bezpiecznie dodać komentarza. Operacja została wycofana.", error);
         }
@@ -272,9 +274,7 @@ internal sealed partial class WordController
             if ((int)replies.Count != countBefore + 1 || !string.Equals(actualText, NormalizePageText(text), StringComparison.Ordinal))
                 throw new InvalidOperationException("Kontrola końcowa nie potwierdziła dodania odpowiedzi.");
 
-            ((dynamic)undoRecordObject).EndCustomRecord();
-            undoStarted = false;
-            if (shouldSave) document.Save();
+            CommitVerifiedEdit(document, undoRecordObject, ref undoStarted, shouldSave);
             return new
             {
                 document = (string)document.Name,
@@ -294,7 +294,7 @@ internal sealed partial class WordController
         }
         catch (Exception error)
         {
-            if (!RollBackCommentEdit(document, undoRecordObject, ref undoStarted, changed))
+            if (!RollBackVerifiedEdit(document, undoRecordObject, ref undoStarted, changed))
                 throw new InvalidOperationException("Nie udało się dodać odpowiedzi ani potwierdzić automatycznego wycofania. Dokumentu nie zapisano.", error);
             throw new InvalidOperationException("Nie udało się bezpiecznie dodać odpowiedzi. Operacja została wycofana.", error);
         }
@@ -376,9 +376,7 @@ internal sealed partial class WordController
                 (done.HasValue && actualDone != done.Value))
                 throw new InvalidOperationException("Kontrola końcowa nie potwierdziła zmiany komentarza.");
 
-            ((dynamic)undoRecordObject).EndCustomRecord();
-            undoStarted = false;
-            if (shouldSave) document.Save();
+            CommitVerifiedEdit(document, undoRecordObject, ref undoStarted, shouldSave);
             return new
             {
                 document = (string)document.Name,
@@ -399,7 +397,7 @@ internal sealed partial class WordController
         }
         catch (Exception error)
         {
-            if (!RollBackCommentEdit(document, undoRecordObject, ref undoStarted, changed))
+            if (!RollBackVerifiedEdit(document, undoRecordObject, ref undoStarted, changed))
                 throw new InvalidOperationException("Nie udało się zmienić komentarza ani potwierdzić automatycznego wycofania. Dokumentu nie zapisano.", error);
             throw new InvalidOperationException("Nie udało się bezpiecznie zmienić komentarza. Operacja została wycofana.", error);
         }
@@ -460,9 +458,7 @@ internal sealed partial class WordController
                 : (int)comments.Count == commentsBefore - 1;
             if (!verified) throw new InvalidOperationException("Kontrola końcowa nie potwierdziła usunięcia komentarza.");
 
-            ((dynamic)undoRecordObject).EndCustomRecord();
-            undoStarted = false;
-            if (shouldSave) document.Save();
+            CommitVerifiedEdit(document, undoRecordObject, ref undoStarted, shouldSave);
             return new
             {
                 document = (string)document.Name,
@@ -482,7 +478,7 @@ internal sealed partial class WordController
         }
         catch (Exception error)
         {
-            if (!RollBackCommentEdit(document, undoRecordObject, ref undoStarted, changed))
+            if (!RollBackVerifiedEdit(document, undoRecordObject, ref undoStarted, changed))
                 throw new InvalidOperationException("Nie udało się usunąć komentarza ani potwierdzić automatycznego wycofania. Dokumentu nie zapisano.", error);
             throw new InvalidOperationException("Nie udało się bezpiecznie usunąć komentarza. Operacja została wycofana.", error);
         }
@@ -724,18 +720,4 @@ internal sealed partial class WordController
             throw new InvalidOperationException($"Liczba odpowiedzi zmieniła się: oczekiwano {expectedReplyCount.Value}, jest {actualReplyCount}.");
     }
 
-    private static bool RollBackCommentEdit(dynamic document, object? undoRecordObject, ref bool undoStarted, bool changed)
-    {
-        if (undoStarted)
-        {
-            try { ((dynamic)undoRecordObject!).EndCustomRecord(); } catch { }
-            undoStarted = false;
-        }
-        if (!changed) return true;
-        try
-        {
-            return Convert.ToBoolean(document.Undo(1));
-        }
-        catch { return false; }
-    }
 }

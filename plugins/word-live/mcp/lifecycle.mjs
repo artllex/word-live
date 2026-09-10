@@ -3,7 +3,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
-import { installBridge, inspectSetup, dotnetPath } from './setup.mjs';
+import { installBridge, inspectSetup, inspectInstallation, dotnetPath } from './setup.mjs';
 
 const run = promisify(execFile);
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -50,7 +50,10 @@ export function manageBridge(operation, dataDirectory, consent = false) {
       if (operation === 'stop') return { running: false };
     }
     if (await health()) return { running: true, started: false };
+    if (fs.existsSync(path.join(dataDirectory, '.setup-lock'))) throw new Error('Instalacja mostu jest w toku. Nie uruchomiono częściowej instalacji.');
     requireInstallation();
+    const installation = await inspectInstallation(dataDirectory);
+    if (installation.state !== 'current') throw new Error('Pliki mostu są niepełne lub różnią się od pakietu. Użyj word_manage_bridge diagnose i instalatora aktualizacji.');
     // Direct, fixed argument list: no shell, PowerShell, encoded commands or VBScript.
     const child = spawn(dotnet, [dll, '--ensure-started', '--quiet'], { windowsHide: true, stdio: 'ignore' });
     let launchError;

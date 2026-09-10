@@ -71,7 +71,7 @@ internal sealed partial class WordController
         var maxMatches = GetOptionalInteger(args, "maxMatches", 100, 1, 500);
         var contextCharacters = GetOptionalInteger(args, "contextCharacters", 45, 0, 250);
 
-        document.Repaginate();
+        WordPerformance.Repaginate(document);
         var matches = FindNativeTextMatches(
             (object)document,
             find,
@@ -97,6 +97,7 @@ internal sealed partial class WordController
 
     private static object ReplaceTextSafely(dynamic document, JsonElement args)
     {
+        if (args.TryGetProperty("replacements", out _)) return ReplaceTextBatch(document, args);
         var find = NormalizeForWord(GetRequiredString(args, "find"));
         if (find.Length == 0) throw new ArgumentException("find nie może być pusty.");
         var replacement = NormalizeForWord(GetRequiredString(args, "replace"));
@@ -108,14 +109,15 @@ internal sealed partial class WordController
         var expectedCount = GetOptionalNullableInteger(args, "expectedCount", 0, 10_000);
         var shouldSave = GetOptionalBoolean(args, "save", true);
 
-        document.Repaginate();
+        WordPerformance.Repaginate(document);
         var matches = FindNativeTextMatches(
             (object)document,
             find,
             matchCase,
             wholeWord,
             10_001,
-            contextCharacters: 45);
+            contextCharacters: 0,
+            includePresentation: false);
         if (matches.Count > 10_000)
         {
             throw new InvalidOperationException(
@@ -277,7 +279,8 @@ internal sealed partial class WordController
         bool matchCase,
         bool wholeWord,
         int maxMatches,
-        int contextCharacters)
+        int contextCharacters,
+        bool includePresentation = true)
     {
         dynamic document = documentObject;
         object? contentObject = null;
@@ -288,7 +291,7 @@ internal sealed partial class WordController
             dynamic content = contentObject;
             var contentStart = (int)content.Start;
             var contentEnd = (int)content.End;
-            var totalPages = GetDocumentPageCount(documentObject, includeFootnotes: true);
+            var totalPages = includePresentation ? GetDocumentPageCount(documentObject, includeFootnotes: true) : 0;
             var cursor = contentStart;
 
             while (cursor < contentEnd && results.Count < maxMatches)
@@ -335,9 +338,9 @@ internal sealed partial class WordController
                         results.Count + 1,
                         start,
                         end,
-                        FindPageForPosition(documentObject, start, totalPages),
+                        includePresentation ? FindPageForPosition(documentObject, start, totalPages) : 0,
                         actual,
-                        ReadTextContext(documentObject, contentStart, contentEnd, start, end, contextCharacters),
+                        includePresentation ? ReadTextContext(documentObject, contentStart, contentEnd, start, end, contextCharacters) : string.Empty,
                         IsProtectedTextRange(searchRangeObject)));
                     cursor = end;
                 }
