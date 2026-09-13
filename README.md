@@ -1,5 +1,8 @@
 # Word Live
 
+By **Arkadiusz Pajda (Artllex)**. Copyright (c) 2026. MIT-licensed software.
+Public-directory submission materials: [publisher packet](distribution/SUBMISSION.md).
+
 Paragraph and built-in style changes can also use guarded `operations` batches
 of up to 100 complete paragraphs, including each final paragraph mark in
 `expectedText`. Each batch has one Undo/save and target-scoped verification.

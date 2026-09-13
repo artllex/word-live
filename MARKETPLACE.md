@@ -13,7 +13,7 @@ distribution, plan a signed installer with dependency checks, a supported
 
 ## OpenAI public directory
 
-Checked against official documentation on 2026-09-09:
+Checked against official documentation on 2026-09-13:
 
 - ChatGPT and Codex share a universal plugin directory. Desktop-only plugins
   require the desktop app; availability in the directory is not universal
@@ -35,3 +35,7 @@ Sources:
 Before submission, complete qa/PUBLIC-RELEASE-CHECKLIST.md, resolve branding,
 publish accurate platform requirements, and prepare privacy/support details
 and reviewer test cases. GitHub publication is not marketplace approval.
+
+The prepared [submission packet](distribution/SUBMISSION.md) identifies
+Arkadiusz Pajda (Artllex), 2026, and records the existing PNG/ICO assets,
+local-MCP blocker and materials still required from the publisher.

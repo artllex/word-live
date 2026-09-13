@@ -10,7 +10,8 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>..\assets\word-live.ico</ApplicationIcon>
     <Version>0.1.0</Version>
-    <Authors>Arkadiusz (local)</Authors>
+    <Authors>Arkadiusz Pajda (Artllex)</Authors>
+    <Copyright>Copyright (c) 2026 Arkadiusz Pajda (Artllex)</Copyright>
     <Description>Private local bridge for editing the active Microsoft Word document.</Description>
   </PropertyGroup>
   <ItemGroup>

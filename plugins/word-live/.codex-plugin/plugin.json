@@ -1,9 +1,9 @@
 {
   "name": "word-live",
-  "version": "0.1.0+codex.20260910013704",
+  "version": "0.1.0+codex.20260913135957",
   "description": "Edit and review open Word documents with persistent language audits, tracked corrections, native comments, images, charts, equations, layout and references.",
   "author": {
-    "name": "Arkadiusz (local plugin)"
+    "name": "Arkadiusz Pajda (Artllex)"
   },
   "skills": "./skills/",
   "interface": {
@@ -14,7 +14,7 @@
     "brandColor": "#0057C8",
     "shortDescription": "Edit, format and structure open Word documents.",
     "longDescription": "Word Live connects Codex to open Microsoft Word documents through a private local bridge. Its persistent language-review mode combines Word's spelling and grammar ranges with model analysis, creates numbered proposals, marks them red, adds per-item or per-page comments, treats manual colour removal as rejection, and applies selected corrections with Track Changes in one Undo record. It also provides position-guarded text correction, native comment threads, page layout and columns, local or HTTPS pictures, editable Office charts, academic captions, equations, references, tables, Polish typography, syntax-coloured Python and transparent estimates of Word Live MCP payload usage.",
-    "developerName": "Arkadiusz (local)",
+    "developerName": "Arkadiusz Pajda (Artllex)",
     "category": "Productivity",
     "capabilities": [
       "Interactive",
