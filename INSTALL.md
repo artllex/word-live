@@ -4,24 +4,36 @@ Word Live pozwala Codex edytować i formatować **jeden lub wiele otwartych doku
 
 ## Instalacja
 
-1. Kliknij dwukrotnie `Install Word Live.cmd`.
-2. Poczekaj na komunikat `Word Live Bridge jest gotowy`.
-3. Na otwartej stronie Word Live w Codex wybierz **Aktualizuj** lub **Zainstaluj ponownie**.
-4. Uruchom w Codex **nowe zadanie** — wtyczki są wykrywane na początku zadania.
+Pełna instrukcja pobrania, sprawdzenia SHA-256, instalacji na drugim komputerze,
+aktualizacji, odinstalowania i diagnostyki:
+**[Instalacja z GitHuba](distribution/GITHUB-INSTALL.pl.md)**.
 
-Word może pozostać otwarty podczas instalacji. Instalator nie potrzebuje praw administratora. Dodaje niewidoczny pomocnik do autostartu Windows oraz skrót **Word Live Bridge** w menu Start.
+1. Przygotuj Windows x64, desktop Word, lokalny Codex, .NET 6 Desktop Runtime x64
+   i Node.js dostępny dla dodatku. Pakiet nie instaluje tych zależności.
+2. Pobierz Windows ZIP i `SHA256SUMS.txt` z tego samego wydania GitHub,
+   sprawdź sumę i rozpakuj cały ZIP do stałego katalogu.
+3. Uruchom `Install Word Live.cmd`.
+4. Na otwartej stronie Word Live w Codex wybierz **Zainstaluj**, a przy
+   aktualizacji **Aktualizuj/Zainstaluj ponownie**.
+5. Uruchom **nowe lokalne zadanie**, wykonaj `word_manage_bridge` z
+   `operation=diagnose` i test na osobnym dokumencie opisany w pełnej instrukcji.
 
-Instalator otwiera stronę wtyczki przez odnośnik aplikacji Codex. Nie uruchamia bezpośrednio chronionego pliku `codex.exe`, więc odmowa dostępu do pliku wykonywalnego aplikacji nie przerywa instalacji mostu.
+Word może pozostać otwarty, ale zapisz dokumenty i zakończ bieżące operacje.
+Instalator nie potrzebuje administratora. Dodaje skrót w menu Start;
+**autostart Windows jest domyślnie wyłączony**. Zachowaj rozpakowany katalog
+jako źródło lokalnego marketplace.
 
-Jeżeli Windows wyświetli ostrzeżenie dla lokalnego, niepodpisanego pakietu, sprawdź, czy uruchamiasz plik z tego folderu, a następnie wybierz uruchomienie mimo ostrzeżenia.
+Instalator otwiera stronę pluginu przez odnośnik aplikacji Codex. Sam komunikat
+„Word Live Bridge jest gotowy” nie potwierdza gotowości — sprawdź wynik
+`Running`, zależności i rzeczywisty odczyt dokumentu. Przy `Running: False`
+nie uznawaj instalacji za w pełni działającą.
 
-Instalator i testy nie używają polityki `Bypass` ani zakodowanych poleceń PowerShell. Jeżeli ręczne uruchomienie skryptów jest blokowane przez domyślną politykę `Restricted`, ustaw dla swojego konta `RemoteSigned` i uruchamiaj skrypty bez dodatkowego `powershell.exe`:
+Pakiet jest niepodpisanym pre-release. Przy blokadzie bezpieczeństwa zatrzymaj
+instalację i wyjaśnij przyczynę; nie wyłączaj antywirusa ani nie zmieniaj
+globalnych zasad skryptów. Alternatywna instalacja Bridge przez już dodany
+plugin nie używa PowerShell — szczegóły w pełnej instrukcji.
 
-```powershell
-Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned
-```
-
-Po pobraniu paczki z Internetu odblokuj ją dopiero po sprawdzeniu źródła — najlepiej zaznaczając **Odblokuj** we właściwościach pliku ZIP przed rozpakowaniem. Nie dodawaj całego `powershell.exe`, profilu użytkownika ani całego katalogu `Documents` do wyjątków antywirusa.
+Nie jest to instalacja dodatku w ChatGPT Web ani publikacja w katalogu OpenAI.
 
 ## Przykładowe polecenia
 
@@ -88,7 +100,11 @@ Przed pierwszą zmianą Codex sprawdza nazwę aktywnego dokumentu. Pełne zastą
 - Rozszerzenie automatycznie uruchamia zainstalowany most przed pierwszą operacją, gdy port odmawia połączenia. `word_manage_bridge` obsługuje status, start, łagodne zamknięcie i restart niezależnie od HTTP. Most pozostaje uruchomiony między operacjami. Domyślnie instalator wyłącza autostart Windows, zachowując stary skrót jako kopię w katalogu aplikacji; autostart można włączyć parametrem `-NoStartup:$false`.
 - Ponowne uruchomienie mostu prosi poprzednią instancję o zakończenie, czeka na dokończenie bieżącej operacji i uruchamia wybraną wersję. Po 45 sekundach oczekiwania zgłasza błąd bez wymuszania zakończenia procesu. Starszą wersję bez obsługi restartu należy jednorazowo zakończyć z jej ikony w zasobniku.
 
-Odinstalowanie mostu: uruchom `plugins\word-live\scripts\uninstall-bridge.ps1`. Token zostaje zachowany; dodanie parametru `-PurgeToken` usuwa także token.
+Odinstalowanie: zapisz dokumenty, zakończ operacje i zatrzymaj Bridge przez
+`word_manage_bridge` z `operation=stop`, następnie usuń plugin w Codex.
+Dopiero wtedy uruchom `plugins\word-live\scripts\uninstall-bridge.ps1`.
+Skrypt może wymusić zakończenie procesu. Token zostaje zachowany;
+opcjonalny `-PurgeToken` usuwa także token. Pełna procedura w instrukcji powyżej.
 # Installation from the local plugin
 
 Once the plugin is installed, ask it to configure Word Live. The local MCP

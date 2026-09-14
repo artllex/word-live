@@ -3,6 +3,12 @@
 By **Arkadiusz Pajda (Artllex)**. Copyright (c) 2026. MIT-licensed software.
 Public-directory submission materials: [publisher packet](distribution/SUBMISSION.md).
 
+**Installing on another Windows PC?** Follow the
+[GitHub download and installation guide (Polish)](distribution/GITHUB-INSTALL.pl.md).
+This package targets local Codex, not installation by attaching a ZIP to ChatGPT Web.
+It uses local MCP and does not require a hosted server or tunnel. The public-directory
+submission remains unsubmitted; see [distribution status](MARKETPLACE.md).
+
 Paragraph and built-in style changes can also use guarded `operations` batches
 of up to 100 complete paragraphs, including each final paragraph mark in
 `expectedText`. Each batch has one Undo/save and target-scoped verification.
@@ -111,11 +117,16 @@ Building the bridge from source additionally requires the Roslyn compiler from V
 ## Install
 
 1. Clone or download this repository.
-2. Run `Install Word Live.cmd`.
+2. Verify the release ZIP checksum, extract the entire archive and run `Install Word Live.cmd`.
 3. On the Word Live plugin page opened in Codex, choose **Install**, **Update** or **Reinstall**.
-4. Start a new Codex task so the updated tools are discovered.
+4. Start a new local Codex task so the updated tools are discovered. Run
+   `word_manage_bridge` with `operation: "diagnose"` and test on a disposable Word document.
 
-The installer copies the bridge to `%LOCALAPPDATA%\WordLive\app`, adds a Start-menu shortcut and starts the bridge in the current desktop session. See [INSTALL.md](INSTALL.md) for detailed usage and troubleshooting.
+The installer copies the bridge to `%LOCALAPPDATA%\WordLive\app`, adds a Start-menu
+shortcut and attempts to start the bridge in the current desktop session. Windows
+autostart is off by default. The completion message alone does not establish
+readiness: check `Running` and the dependency diagnosis. Keep the extracted folder.
+See [INSTALL.md](INSTALL.md) for detailed usage and troubleshooting.
 
 ## Build and test
 

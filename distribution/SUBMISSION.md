@@ -1,6 +1,8 @@
 # Word Live — public-directory submission packet
 
-Prepared 2026-09-13. Status: prepared locally; not submitted or approved.
+Prepared 2026-09-13; updated 2026-09-14. Status: portal draft saved;
+not submitted or approved. GitHub distribution is documented separately in
+[the Windows installation guide](GITHUB-INSTALL.pl.md).
 
 ## Publisher and listing
 
@@ -40,12 +42,13 @@ OpenAI directs developers who cannot deploy such a server remotely to contact
 their OpenAI contact about local MCP support. Approval for this package has
 not been obtained. Exposing port 8766 does not solve device routing or authentication.
 
-The portal at https://platform.openai.com/plugins currently opens a login page
-in the available browser session. A publisher must have a verified individual
-or business identity and Apps Management write access in the publishing organization.
-Neither verification nor account permissions were checked behind that login.
+In the 2026-09-13 portal session, the individual identity was verified and
+selected, listing metadata and icons were saved, and the final page was reached.
+Submit for Review remained disabled: the portal required an MCP URL, website,
+test cases and release notes. Policy attestations were not accepted.
+This records the observed session, not a fresh portal status check.
 
-Still needed: the local-MCP submission route, verified publisher identity,
+Still needed: the local-MCP submission route,
 public website/support/privacy/terms URLs, and icon-rights resolution. The
 Windows release also retains the documented runtime/signing/clean-machine gates.
 Country availability and policy attestations must match the publisher's actual
@@ -73,7 +76,16 @@ Fixture scripts and evidence: `qa/Test-PageNumberStability.ps1`,
 The supplied cases describe expected behavior; they are not a claim of
 OpenAI reviewer execution or cross-platform compatibility.
 
-## Local-MCP inquiry draft (not sent)
+## Support follow-up
+
+The publisher supplied a reply from OpenAI Support, reviewed 2026-09-14.
+It did not confirm a public-directory distribution mechanism for a local MCP
+plugin bundled with a Windows companion. Secure MCP Tunnel was mentioned for
+remote access, not as confirmation that this package can be published unchanged.
+The actual inquiry submission time and ticket ID are not recorded here.
+Keep this application as a draft; use GitHub for the present local package.
+
+## Original local-MCP inquiry draft (reference)
 
 I am Arkadiusz Pajda (Artllex), the author of Word Live, an MIT-licensed
 Windows plugin for editing native Microsoft Word documents. It has a local

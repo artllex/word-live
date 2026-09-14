@@ -36,6 +36,10 @@ General-public distribution remains gated by the public-release checklist.
 
 ## Installation and requirements
 
+For the maintained step-by-step guide, see
+[GitHub installation on another Windows PC](distribution/GITHUB-INSTALL.pl.md).
+Documentation added after a release is not automatically present in that release's ZIP.
+
 Extract the complete Windows archive and follow INSTALL.md. The included
 "Install Word Live.cmd" is a script-based installer, not a signed EXE/MSI.
 For a fresh installation after adding the local plugin, ask Word Live to
