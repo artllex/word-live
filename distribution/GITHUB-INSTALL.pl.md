@@ -180,6 +180,24 @@ aktywny między operacjami. Nie trzeba zamykać go po każdym poleceniu.
 
 ## Rozwiązywanie problemów i bezpieczeństwo
 
+### Kolizja portu (wersje z obsługą bridge-config.json)
+
+Domyślny port to 8766. Jeżeli używa go np. serwer makiety Pythona, wybierz
+wolny port i zapisz w `%LOCALAPPDATA%\WordLive\bridge-config.json`:
+
+```json
+{"port":18766}
+```
+
+Przy ustawionym `WORD_LIVE_DATA_DIR` plik należy umieścić w tym katalogu.
+Dozwolone są liczby całkowite 1024–65535. Zainstaluj z tej samej paczki
+zaktualizowany Bridge i plugin, a potem użyj `word_manage_bridge` z
+`operation=restart` i `operation=diagnose`. Proces MCP odczytuje konfigurację
+przy kolejnych operacjach; nie trzeba ponownie instalować go po samej zmianie portu.
+Aktualizacja zachowuje plik konfiguracji. Starsze wydania ignorują ten plik.
+Nie zatrzymuj serwera innej aplikacji. Diagnoza rozróżnia obcą usługę,
+nieodpowiadający port i zatrzymany Bridge.
+
 - **Brak narzędzi Word Live:** sprawdź instalację pluginu, zachowanie folderu
   paczki, dostępność Node.js i rozpocznij nowe lokalne zadanie.
 - **Brak Worda:** zainstaluj/aktywuj desktop Word oddzielnie; most go nie zastępuje.

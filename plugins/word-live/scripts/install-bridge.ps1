@@ -17,6 +17,8 @@ else {
     Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'WordLive'
 }
 $destinationDirectory = Join-Path $localRoot 'app'
+. (Join-Path $PSScriptRoot 'bridge-endpoint.ps1')
+$endpoint = Get-WordLiveEndpoint -DataDirectory $localRoot
 $expectedFiles = Get-Content -LiteralPath (Join-Path $pluginRoot 'bridge\package-files.json') -Raw | ConvertFrom-Json
 if (-not $expectedFiles.Count -or @($expectedFiles | Sort-Object -Unique).Count -ne $expectedFiles.Count) {
     throw 'Nieprawidłowa lista plików mostu.'
@@ -115,8 +117,8 @@ if (-not $NoStart) {
 $health = $false
 if (-not $NoStart) {
     try {
-        $response = Invoke-RestMethod -Uri 'http://127.0.0.1:8766/health' -Method Get -TimeoutSec 3
-        $health = [bool]$response.ok
+        $response = Invoke-RestMethod -Uri ($endpoint.Url + '/health') -Method Get -TimeoutSec 3
+        $health = $response.ok -eq $true -and $response.service -eq 'Word Live Bridge'
     }
     catch {
         $health = $false
@@ -128,4 +130,5 @@ if (-not $NoStart) {
     Location = $destinationDirectory
     StartsWithWindows = -not $NoStartup -and -not $SkipShortcuts
     Running = $health
+    Endpoint = $endpoint.Url
 }

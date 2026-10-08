@@ -6,6 +6,8 @@
 
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'WordLiveQa.psm1') -Force -DisableNameChecking
+. (Join-Path (Split-Path $PSScriptRoot) 'plugins\word-live\scripts\bridge-endpoint.ps1')
+$bridgeBaseUrl = (Get-WordLiveEndpoint).Url
 
 $script:results = New-Object System.Collections.Generic.List[object]
 $script:currentStage = $Stage
@@ -68,13 +70,13 @@ try {
     switch ($Stage) {
         0 {
             Invoke-QaCase 'ENV-001' 'most odpowiada tylko lokalnie' {
-                $health = Invoke-RestMethod -Uri 'http://127.0.0.1:8766/health' -TimeoutSec 10
+                $health = Invoke-RestMethod -Uri ($bridgeBaseUrl + '/health') -TimeoutSec 10
                 Assert-Qa ($health.ok -and $health.service -eq 'Word Live Bridge') 'Nieprawidłowa odpowiedź /health.'
             }
             Invoke-QaCase 'SEC-001' 'polecenie bez tokenu jest odrzucane' {
                 $status = $null
                 try {
-                    Invoke-WebRequest -Uri 'http://127.0.0.1:8766/command' -Method Post -ContentType 'application/json' `
+                    Invoke-WebRequest -Uri ($bridgeBaseUrl + '/command') -Method Post -ContentType 'application/json' `
                         -Body '{"action":"list_documents","args":{}}' -TimeoutSec 10 | Out-Null
                     throw 'Żądanie bez tokenu zostało przyjęte.'
                 } catch {

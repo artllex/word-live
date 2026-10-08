@@ -1,6 +1,6 @@
 {
   "name": "word-live",
-  "version": "0.1.0+codex.20260913135957",
+  "version": "0.1.0+codex.20261008.portconfig1",
   "description": "Edit and review open Word documents with persistent language audits, tracked corrections, native comments, images, charts, equations, layout and references.",
   "author": {
     "name": "Arkadiusz Pajda (Artllex)"

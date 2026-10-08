@@ -3,8 +3,9 @@
 $script:QaRoot = Split-Path -Parent $PSScriptRoot
 $script:ArtifactsDirectory = Join-Path $PSScriptRoot 'artifacts'
 $script:SessionPath = Join-Path $script:ArtifactsDirectory 'current-session.json'
-$script:BridgeUri = 'http://127.0.0.1:8766/command'
-$script:BridgeHealthUri = 'http://127.0.0.1:8766/health'
+. (Join-Path $script:QaRoot 'plugins\word-live\scripts\bridge-endpoint.ps1')
+$script:BridgeUri = (Get-WordLiveEndpoint).Url + '/command'
+$script:BridgeHealthUri = (Get-WordLiveEndpoint).Url + '/health'
 
 function Assert-Qa {
     param([bool]$Condition, [string]$Message)

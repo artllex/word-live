@@ -49,26 +49,55 @@ internal static class TokenStore
 
 internal sealed class BridgeServer : IDisposable
 {
-    private const int Port = 8766;
+    internal static int ConfiguredPort
+    {
+        get
+        {
+            var configFile = Path.Combine(TokenStore.DataDirectory, "bridge-config.json");
+            if (!File.Exists(configFile)) return 8766;
+            try
+            {
+                return ParseConfiguredPort(File.ReadAllText(configFile, Encoding.UTF8));
+            }
+            catch (Exception error) { throw new InvalidOperationException($"Nieprawidłowa konfiguracja {configFile}: {error.Message}", error); }
+        }
+    }
+    private static int ParseConfiguredPort(string text)
+    {
+        using var json = JsonDocument.Parse(text);
+        if (json.RootElement.ValueKind != JsonValueKind.Object ||
+            !json.RootElement.TryGetProperty("port", out var value) || value.ValueKind != JsonValueKind.Number ||
+            !value.TryGetDouble(out var port) || port < 1024 || port > 65535 || port != Math.Truncate(port))
+            throw new InvalidOperationException("Wymagana liczba całkowita 1024–65535 w polu port.");
+        return (int)port;
+    }
     private const int MaxRequestBytes = 4 * 1024 * 1024;
     private readonly Func<BridgeCommand, Task<object>> _execute;
     private readonly string _token;
     private readonly TcpListener _listener;
+    private readonly int _port;
     private readonly CancellationTokenSource _shutdown = new();
     private readonly SemaphoreSlim _connections = new(16, 16);
     private Task? _acceptLoop;
     private int _pendingCommands;
     internal int PendingCommands => Volatile.Read(ref _pendingCommands);
 
-    internal BridgeServer(Func<BridgeCommand, Task<object>> execute, int port = Port, string? token = null)
+    internal BridgeServer(Func<BridgeCommand, Task<object>> execute, int? port = null, string? token = null)
     {
         _execute = execute;
         _token = token ?? TokenStore.GetOrCreate();
-        _listener = new TcpListener(IPAddress.Loopback, port);
+        _port = port ?? ConfiguredPort;
+        _listener = new TcpListener(IPAddress.Loopback, _port);
     }
 
     internal static async Task<bool> RunSelfTestAsync()
     {
+        if (ParseConfiguredPort("{\"port\":18766}") != 18766 || ParseConfiguredPort("{\"port\":18766.0}") != 18766) return false;
+        foreach (var invalid in new[] { "{}", "null", "{\"port\":0}", "{\"port\":65536}", "{\"port\":true}", "{\"port\":\"18766\"}", "{\"port\":18766.5}" })
+        {
+            try { ParseConfiguredPort(invalid); return false; }
+            catch (Exception error) when (error is InvalidOperationException || error is JsonException) { }
+        }
         var release = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
         var executed = 0;
         using var server = new BridgeServer(_ => { Interlocked.Increment(ref executed); return release.Task; }, 0, "qa-only-test-token");
@@ -97,7 +126,11 @@ internal sealed class BridgeServer : IDisposable
 
     internal void Start()
     {
-        _listener.Start();
+        try { _listener.Start(); }
+        catch (SocketException error) when (error.SocketErrorCode == SocketError.AddressAlreadyInUse)
+        {
+            throw new InvalidOperationException($"Port {_port} zajmuje inny proces. Word Live Bridge nie został uruchomiony. Ustaw wolny port w {Path.Combine(TokenStore.DataDirectory, "bridge-config.json")}.", error);
+        }
         _acceptLoop = Task.Run(AcceptLoopAsync);
     }
 

@@ -70,6 +70,10 @@ try {
         & $node --check $serverPath
     }
 
+    Complete-Test 'konfigurowalny port i odrzucenie obcej usługi' {
+        & $node (Join-Path $qaRoot 'Test-BridgeEndpoint.mjs')
+    }
+
     Complete-Test 'instalacja mostu przy pierwszym użyciu' {
         & $node (Join-Path $qaRoot 'Test-BridgeSetup.mjs')
     }

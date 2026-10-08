@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import net from 'node:net';
 import { performance } from 'node:perf_hooks';
+import { bridgeEndpoint } from '../plugins/word-live/mcp/endpoint.mjs';
 
 function rawRequest(data) {
   return new Promise((resolve, reject) => {
-    const socket = net.createConnection({ host: '127.0.0.1', port: 8766 });
+    const socket = net.createConnection({ host: '127.0.0.1', port: bridgeEndpoint().port });
     let response = '';
     socket.setTimeout(14000, () => socket.destroy(new Error('Transport deadline failed')));
     socket.on('connect', () => socket.write(data));

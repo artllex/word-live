@@ -5,10 +5,10 @@ import path from "node:path";
 import readline from "node:readline";
 import { manageBridge } from './lifecycle.mjs';
 import { wordAvailability } from './setup.mjs';
+import { bridgeEndpoint } from './endpoint.mjs';
 import { responseValue, serializeResult, usageSummary } from './response-format.mjs';
 
 const BRIDGE_HOST = "127.0.0.1";
-const BRIDGE_PORT = 8766;
 const DATA_DIRECTORY = process.env.WORD_LIVE_DATA_DIR || path.join(
   process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"),
   "WordLive",
@@ -168,6 +168,7 @@ function readToken() {
 async function callBridge(action, args = {}, onTimings = () => {}) {
   if (await wordAvailability() === 'not_installed') throw new Error('Microsoft Word nie jest zainstalowany. Wtyczka może pozostać zainstalowana, ale edycja na żywo wymaga desktopowego Worda. Użyj word_manage_bridge diagnose.');
   await manageBridge('start', DATA_DIRECTORY);
+  const endpoint = bridgeEndpoint(DATA_DIRECTORY);
   const token = readToken();
   const body = Buffer.from(JSON.stringify({ action, args }), "utf8");
 
@@ -175,7 +176,7 @@ async function callBridge(action, args = {}, onTimings = () => {}) {
     const request = http.request(
       {
         hostname: BRIDGE_HOST,
-        port: BRIDGE_PORT,
+        port: endpoint.port,
         path: "/command",
         method: "POST",
         headers: {

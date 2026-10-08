@@ -157,3 +157,13 @@ The repository intentionally keeps the small `bridge/publish` runtime used by th
 - `plugins/word-live/scripts` — build, install, test and uninstall scripts.
 
 The bridge listens only on `127.0.0.1:8766` and authenticates requests using a random token stored outside the repository in the current Windows profile.
+
+The default port is 8766. To avoid a collision, put `{"port":18766}` in
+`%LOCALAPPDATA%\WordLive\bridge-config.json` (or in `WORD_LIVE_DATA_DIR` if set).
+Use an available integer port from 1024 to 65535 and restart the bridge.
+The bridge, MCP client, installer and QA helpers read this same file; it is
+preserved during installation. Invalid settings fail instead of falling back.
+`word_manage_bridge diagnose` reports the endpoint and whether it is stopped,
+a Word Live bridge, a foreign service or unresponsive. Foreign services are
+never stopped or sent Word commands. A port change requires the updated bridge
+and plugin; older releases always use port 8766.
