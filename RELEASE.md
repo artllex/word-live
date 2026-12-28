@@ -1,7 +1,7 @@
 # Word Live 0.1.0 — batch editing and visual QA pre-release
 
 This is a development release candidate, not a signed or certified public
-release. This pre-release is for testing in the existing private repository.
+release. This pre-release is intended for testing.
 General-public distribution remains gated by the public-release checklist.
 
 ## Included
