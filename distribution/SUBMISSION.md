@@ -19,7 +19,7 @@ not submitted or approved. GitHub distribution is documented separately in
   Requires Windows x64, separately licensed desktop Word, the local Word Live
   Bridge, .NET Desktop Runtime and Node.js. The current package does not provide
   a remote service for web/mobile sessions.
-- Repository: https://github.com/Artllex/word-live (existing private repository;
+- Repository: https://github.com/artllex/word-live (existing private repository;
   not yet a public listing/support URL).
 
 ## Icon

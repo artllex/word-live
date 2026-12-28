@@ -37,7 +37,7 @@ blokować skopiowania Bridge, ale blokuje rzeczywistą edycję dokumentów.
 
 ## 2. Pobierz właściwą paczkę
 
-1. Otwórz [wydania Artllex/word-live](https://github.com/Artllex/word-live/releases).
+1. Otwórz [wydania artllex/word-live](https://github.com/artllex/word-live/releases).
 2. Jeżeli repozytorium jest prywatne, zaloguj się na konto z dostępem.
    Błąd 404 może oznaczać brak uprawnień. Przekazanie samego linku nie nadaje dostępu.
 3. Wybierz opublikowane wydanie, nie szkic. W sekcji **Assets** pobierz
@@ -213,7 +213,7 @@ nieodpowiadający port i zatrzymany Bridge.
   instalację z administratorem. Zgodność hash nie unieważnia alertu antywirusa.
 - **Zgłoszenie błędu:** podaj wersję paczki, Windows/Word/Codex, wynik diagnozy
   po usunięciu danych prywatnych i minimalny przykład na pliku testowym.
-  Użyj [Issues](https://github.com/Artllex/word-live/issues), jeśli masz dostęp.
+  Użyj [Issues](https://github.com/artllex/word-live/issues), jeśli masz dostęp.
   Nie dołączaj haseł, tokenów ani rzeczywistych poufnych dokumentów.
 
 ## Lista odbioru na drugim komputerze
