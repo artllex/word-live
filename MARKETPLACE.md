@@ -65,5 +65,5 @@ publish accurate platform requirements, and prepare privacy/support details
 and reviewer test cases. GitHub publication is not marketplace approval.
 
 The prepared [submission packet](distribution/SUBMISSION.md) identifies
-Arkadiusz Pajda (Artllex), 2026, and records the existing PNG/ICO assets,
+Arkadiusz Pajda (artllex), 2026, and records the existing PNG/ICO assets,
 local-MCP blocker and materials still required from the publisher.

@@ -1,6 +1,6 @@
 # Word Live — pobranie z GitHuba i instalacja na drugim komputerze
 
-Autor: Arkadiusz Pajda (Artllex), 2026. Instrukcja zaktualizowana 2026-09-14.
+Autor: Arkadiusz Pajda (artllex), 2026. Instrukcja zaktualizowana 2026-09-14.
 
 ## Co instalujesz
 

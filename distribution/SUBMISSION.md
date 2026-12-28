@@ -7,8 +7,8 @@ not submitted or approved. GitHub distribution is documented separately in
 ## Publisher and listing
 
 - Name: Word Live
-- Author/developer: Arkadiusz Pajda (Artllex)
-- Copyright: Copyright (c) 2026 Arkadiusz Pajda (Artllex)
+- Author/developer: Arkadiusz Pajda (artllex)
+- Copyright: Copyright (c) 2026 Arkadiusz Pajda (artllex)
 - License: MIT for original software; see NOTICE.md for third-party marks.
 - Category: Productivity
 - Short description: Edit, format and review open Microsoft Word documents on Windows.
@@ -87,7 +87,7 @@ Keep this application as a draft; use GitHub for the present local package.
 
 ## Original local-MCP inquiry draft (reference)
 
-I am Arkadiusz Pajda (Artllex), the author of Word Live, an MIT-licensed
+I am Arkadiusz Pajda (artllex), the author of Word Live, an MIT-licensed
 Windows plugin for editing native Microsoft Word documents. It has a local
 stdio MCP server and a per-user loopback bridge using Word COM. We want to
 submit it to the shared ChatGPT/Codex Plugins Directory. Your submission guide

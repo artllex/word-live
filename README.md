@@ -1,6 +1,6 @@
 # Word Live
 
-By **Arkadiusz Pajda (Artllex)**. Copyright (c) 2026. MIT-licensed software.
+By **Arkadiusz Pajda (artllex)**. Copyright (c) 2026. MIT-licensed software.
 Public-directory submission materials: [publisher packet](distribution/SUBMISSION.md).
 
 **Installing on another Windows PC?** Follow the
